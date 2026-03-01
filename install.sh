@@ -401,13 +401,43 @@ install_stubs() {
 apply_patches() {
     local index_js="$INSTALL_DIR/linux-app-extracted/.vite/build/index.js"
 
-    if [[ -f "$INSTALL_DIR/patches/enable-cowork.py" && -f "$index_js" ]]; then
+    if [[ ! -f "$index_js" ]]; then
+        log_warn "index.js not found, skipping patches"
+        return
+    fi
+
+    # Cowork feature patch (Python script)
+    if [[ -f "$INSTALL_DIR/patches/enable-cowork.py" ]]; then
         log_info "Applying cowork patch..."
         python3 "$INSTALL_DIR/patches/enable-cowork.py" "$index_js" || log_warn "Patch may have already been applied"
-        log_success "Patches applied"
-    else
-        log_warn "Patch script or index.js not found, skipping patches"
     fi
+
+    # Fix entry point: use frame-fix-entry.js for native Linux window frames
+    local pkg_json="$INSTALL_DIR/linux-app-extracted/package.json"
+    if [[ -f "$pkg_json" ]] && grep -q '"main":.*index\.pre\.js"' "$pkg_json"; then
+        log_info "Fixing entry point to use frame-fix-entry.js..."
+        sed -i 's|"main":.*"\.vite/build/index\.pre\.js"|"main": "frame-fix-entry.js"|' "$pkg_json"
+    fi
+
+    # Fix window decorations: remove macOS-specific titlebar options
+    if grep -q 'titleBarOverlay' "$index_js"; then
+        log_info "Patching macOS titlebar options for Linux..."
+        sed -i 's/titleBarStyle:"hidden",titleBarOverlay:[A-Za-z0-9_]\+,trafficLightPosition:[A-Za-z0-9_]\+,//g' "$index_js"
+        sed -i 's/titleBarStyle:"hiddenInset",autoHideMenuBar:!0,skipTaskbar:!0/autoHideMenuBar:!0/g' "$index_js"
+    fi
+
+    # Fix resource paths: the app uses process.resourcesPath (system electron dir)
+    # when packaged, but resource files are inside the asar. Patch to always use
+    # asar-relative paths so Electron's transparent asar fs reads them correctly.
+    if grep -q 'Ce.app.isPackaged?process.resourcesPath' "$index_js"; then
+        log_info "Patching resource paths for Linux..."
+        # i18n locale files (resources/i18n/*.json)
+        sed -i 's/Ce\.app\.isPackaged?process\.resourcesPath:Je\.resolve(__dirname,"\.\.","\.\.","resources","i18n")/Je.resolve(__dirname,"..","..","resources","i18n")/g' "$index_js"
+        # App icon and other resources (resources/)
+        sed -i 's/Ce\.app\.isPackaged?process\.resourcesPath:Ae\.resolve(__dirname,"\.\.","\.\.","resources")/Ae.resolve(__dirname,"..","..","resources")/g' "$index_js"
+    fi
+
+    log_success "Patches applied"
 }
 
 # ============================================================

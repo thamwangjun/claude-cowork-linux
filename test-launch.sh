@@ -60,6 +60,17 @@ if [ -f "$INDEX_JS" ] && grep -q 'titleBarOverlay' "$INDEX_JS"; then
   sed -i 's/titleBarStyle:"hiddenInset",autoHideMenuBar:!0,skipTaskbar:!0/autoHideMenuBar:!0/g' "$INDEX_JS"
 fi
 
+# Fix resource paths: the app uses process.resourcesPath (system electron dir) when
+# packaged, but resource files are inside the asar at resources/. Patch to always use
+# the asar-relative paths so Electron's transparent asar fs reads them correctly.
+if [ -f "$INDEX_JS" ] && grep -q 'Ce.app.isPackaged?process.resourcesPath' "$INDEX_JS"; then
+  echo "Patching resource paths for Linux..."
+  # i18n locale files (resources/i18n/*.json)
+  sed -i 's/Ce\.app\.isPackaged?process\.resourcesPath:Je\.resolve(__dirname,"\.\.","\.\.","resources","i18n")/Je.resolve(__dirname,"..","..","resources","i18n")/g' "$INDEX_JS"
+  # App icon and other resources (resources/)
+  sed -i 's/Ce\.app\.isPackaged?process\.resourcesPath:Ae\.resolve(__dirname,"\.\.","\.\.","resources")/Ae.resolve(__dirname,"..","..","resources")/g' "$INDEX_JS"
+fi
+
 # Fix icon: extract PNG from macOS .icns for Linux desktop integration
 ICON_SRC="linux-app-extracted/resources/electron.icns"
 ICON_DST="$HOME/.local/share/icons/hicolor/256x256/apps/claude.png"
