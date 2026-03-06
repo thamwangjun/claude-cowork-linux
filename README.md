@@ -192,6 +192,17 @@ The platform-gate function (minified name changes per build — `xPt()` in v1.1.
 </details>
 
 <details>
+<summary><strong>2.5. Resource Path Patching</strong></summary>
+
+Claude Desktop's asar looks for locale files and resources using `process.resourcesPath` when packaged. On Linux with system Electron, this resolves to `/usr/lib/electronNN/resources/` which doesn't contain the bundled files, causing ENOENT errors.
+
+The installer patches the minified code to always use asar-relative paths (`path.resolve(__dirname, "..", "..", "resources")`), allowing Electron's transparent asar filesystem to read the bundled i18n locale files correctly.
+
+Uses regex capture groups (`[A-Za-z_$][A-Za-z0-9_$]*`) instead of hardcoded variable names, making the patch resilient to minifier changes across Claude Desktop versions.
+
+</details>
+
+<details>
 <summary><strong>3. Swift Addon Stub</strong></summary>
 
 The original `@ant/claude-swift` uses Apple's Virtualization Framework. Our stub:
@@ -256,8 +267,8 @@ claude-cowork-linux/
 │   └── hyprland/claude.conf            # Optional: Hyprland window rules
 ├── .github/assets/                     # README icons and hero image
 ├── linux-loader.js                     # Entry point: platform spoofing, IPC setup, session lifecycle
-├── install.sh                          # Installer + --doctor preflight diagnostics
-├── test-launch.sh                      # Dev launcher: repacks asar, detects password store, runs electron
+├── install.sh                          # Installer: DMG download, stub deployment, patches (cowork gate, resource paths, titlebar, entry point), --doctor diagnostics
+├── test-launch.sh                      # Dev launcher: repacks asar, applies patches idempotently, detects password store, runs electron
 ├── test-launch-devtools.sh             # Dev launcher with --inspect (Node.js DevTools)
 ├── test-flow.sh                        # Env var checks, stub URL validation, log scanning
 ├── PKGBUILD                            # Arch Linux AUR package definition
@@ -315,13 +326,28 @@ cp -r stubs/@ant/* linux-app-extracted/node_modules/@ant/
 </details>
 
 <details>
-<summary><strong>3. Patch index.js</strong></summary>
+<summary><strong>3. Apply Patches</strong></summary>
 
-Run the cowork patch (auto-detects the minified function name):
+The installer applies several patches to make Cowork work on Linux. For manual installation:
 
 ```bash
+# 1. Cowork feature gate (auto-detects minified function name)
 python3 patches/enable-cowork.py linux-app-extracted/.vite/build/index.js
+
+# 2. Fix entry point for native window frames
+sed -i 's|"main":.*"\.vite/build/index\.pre\.js"|"main": "frame-fix-entry.js"|' linux-app-extracted/package.json
+
+# 3. Remove macOS titlebar options
+INDEX_JS="linux-app-extracted/.vite/build/index.js"
+sed -i 's/titleBarStyle:"hidden",titleBarOverlay:[A-Za-z0-9_]\+,trafficLightPosition:[A-Za-z0-9_]\+,//g' "$INDEX_JS"
+sed -i 's/titleBarStyle:"hiddenInset",autoHideMenuBar:!0,skipTaskbar:!0/autoHideMenuBar:!0/g' "$INDEX_JS"
+
+# 4. Fix resource paths (i18n locale files, app icons)
+sed -i -E 's/[A-Za-z_$][A-Za-z0-9_$]*\.app\.isPackaged\?process\.resourcesPath:([A-Za-z_$][A-Za-z0-9_$]*\.resolve\(__dirname,"\.\.","\.\.","resources","i18n"\))/\1/g' "$INDEX_JS"
+sed -i -E 's/[A-Za-z_$][A-Za-z0-9_$]*\.app\.isPackaged\?process\.resourcesPath:([A-Za-z_$][A-Za-z0-9_$]*\.resolve\(__dirname,"\.\.","\.\.","resources"\))/\1/g' "$INDEX_JS"
 ```
+
+The resource path patches use regex to match any minified variable names, making them resilient to minifier changes across Claude Desktop versions.
 
 </details>
 
@@ -435,6 +461,24 @@ Ensure the stub has methods on the `this.vm` object, not just the class.
 The app enables `GlobalShortcutsPortal` for Wayland global shortcut support via `xdg-desktop-portal`. This works on **KDE Plasma** and **Hyprland** but **not on GNOME** — `xdg-desktop-portal-gnome` has not implemented the GlobalShortcuts portal yet.
 
 **Workaround for GNOME Wayland users:** Set a custom shortcut in GNOME Settings > Keyboard > Custom Shortcuts to launch `claude-desktop`.
+
+</details>
+
+<details>
+<summary><strong>ENOENT: no such file or directory '/usr/lib/electronNN/resources/en-US.json'</strong></summary>
+
+This means the resource path patch wasn't applied. The app is looking for locale files in the system Electron directory instead of inside the asar.
+
+Run the installer again to apply all patches:
+```bash
+./install.sh
+```
+
+If you're developing and manually repacking the asar, the patches are applied automatically by `test-launch.sh`. For manual patching, the installer applies:
+- Cowork feature gate bypass
+- Entry point fix for native window frames
+- Resource path patching (uses regex to survive minifier changes)
+- macOS titlebar removal
 
 </details>
 

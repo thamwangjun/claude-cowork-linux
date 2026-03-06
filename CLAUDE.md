@@ -43,6 +43,7 @@ used for spawning. Do not add spawn logic to `sdk_bridge.js` expecting it to run
 - Regular Claude chat: WORKING
 - Cowork (Local Agent Mode): WORKING (auth fixed 2026-02-13)
 - Session persistence between restarts: IMPLEMENTED (env var path fix 2026-02-13)
+- Resource path patching: IMPLEMENTED (regex-based, survives minifier changes as of 2026-03-06)
 
 ## Key Files
 
@@ -53,8 +54,48 @@ used for spawning. Do not add spawn logic to `sdk_bridge.js` expecting it to run
 | `cowork/sdk_bridge.js` | SDK bridge class. Initializes but **spawn is dead code** — kept for bridge state/transcript/conversation ID extraction | YES — but largely unused |
 | `cowork/event_dispatch.js` | EIPC event dispatch, handler registration | YES — minor |
 | `linux-app-extracted/ipc-handler-setup.js` | Parallel IPC handler implementation extracted from asar. **Untracked build artifact** — changes here must mirror `linux-loader.js` | YES — parallel |
-| `test-launch.sh` | Launch script: `--password-store=gnome-libsecret`, Wayland/Ozone flags, asar repacking | YES |
+| `test-launch.sh` | Launch script: `--password-store=gnome-libsecret`, Wayland/Ozone flags, asar repacking, applies patches idempotently | YES |
+| `install.sh` | Installer: downloads DMG, deploys stubs, applies all patches at install time | YES |
+| `stubs/frame-fix/frame-fix-wrapper.js` | Early bootstrap: TMPDIR fix, platform spoofing (darwin/14.0), VM marker files | YES |
 | `.claude/session-resume.md` | Detailed session-by-session changelog and testing checklist | YES |
+
+## Patch Application Workflow
+
+The project applies 4 patches to make Claude Desktop work on Linux:
+
+### 1. Cowork Feature Gate (`patches/enable-cowork.py`)
+- **What**: Replaces platform-gate function to return `{status: "supported"}` unconditionally
+- **Why**: Enables Cowork feature for Linux (normally macOS-only)
+- **How**: Python AST parser finds and replaces minified function (auto-detects function name)
+- **When**: Applied by `install.sh` at install time, re-applied by `test-launch.sh` if missing
+
+### 2. Entry Point Fix (sed on `package.json`)
+- **What**: Changes `"main"` from `".vite/build/index.pre.js"` to `"frame-fix-entry.js"`
+- **Why**: Loads frame-fix-wrapper before asar's main code (platform spoofing, TMPDIR fix)
+- **When**: Applied by both `install.sh` and `test-launch.sh`
+
+### 3. macOS Titlebar Removal (sed on `index.js`)
+- **What**: Removes `titleBarStyle:"hidden"`, `titleBarOverlay`, `trafficLightPosition` from BrowserWindow
+- **Why**: macOS-specific titlebar options cause rendering issues on Linux
+- **When**: Applied by both `install.sh` and `test-launch.sh`
+
+### 4. Resource Path Patching (sed on `index.js`) — CRITICAL
+- **What**: Replaces `app.isPackaged?process.resourcesPath:path.resolve(...)` with just `path.resolve(...)`
+- **Why**: On Linux, `process.resourcesPath` points to system electron dir (`/usr/lib/electronNN/resources/`) which doesn't contain bundled files. Causes ENOENT for i18n locale files and app icons.
+- **How**: Uses regex `[A-Za-z_$][A-Za-z0-9_$]*` to match any minified variable name, making it resilient to minifier changes
+- **When**: Applied by both `install.sh` and `test-launch.sh`
+- **Fixed**: 2026-03-01 (initial hardcoded vars), 2026-03-06 (regex heuristics)
+
+**Why regex matters**: Claude Desktop's minifier changes variable names between builds (`Ce` → `e`, `Je` → `Xe`, etc). Hardcoded patterns break on updates. Regex captures any valid identifier.
+
+**Patch examples**:
+```javascript
+// Before (breaks on updates):
+sed 's/Ce\.app\.isPackaged.../...'
+
+// After (survives minifier):
+sed -E 's/[A-Za-z_$][A-Za-z0-9_$]*\.app\.isPackaged\?process\.resourcesPath:([A-Za-z_$][A-Za-z0-9_$]*\.resolve\(...))/\1/g'
+```
 
 ## Critical Path Chains
 
@@ -261,6 +302,10 @@ modified to inject auth headers. See "Critical: Auth Flow" above.
 **SDK bridge initialized but never used** → Expected. The asar drives spawning via vm.spawn().
 The bridge is dead code for spawn but kept for state management.
 
+**ENOENT: no such file or directory '/usr/lib/electronNN/resources/en-US.json'** → Resource path
+patch wasn't applied. The app is looking for locale files in system electron dir instead of inside
+the asar. Run `./install.sh` to reapply patches, or check `test-launch.sh` applied them before packing.
+
 ### Verifying transcript path chain
 
 ```bash
@@ -327,3 +372,8 @@ grep "Translated envVar CLAUDE_CONFIG_DIR" ~/Library/Application\ Support/Claude
    instead of the asar-expected `~/.config/Claude/...` path. Fix: translate `/sessions/` paths
    in envVars (not just args) in the Swift stub's `spawn()`, so the path goes through SESSIONS_BASE
    and follows the `.claude` mount symlink to the asar-expected location.
+
+4. **Resource ENOENT errors** (2026-03-01): App used `process.resourcesPath` which points to system
+   electron dir on Linux, causing ENOENT for locale files. Initial fix hardcoded minified variable
+   names (`Ce`, `Je`, `Ae`) which broke when Claude Desktop updated (2026-03-06). Final fix uses
+   regex to match any identifier, surviving minifier changes across versions.
