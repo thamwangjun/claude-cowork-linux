@@ -63,12 +63,14 @@ fi
 # Fix resource paths: the app uses process.resourcesPath (system electron dir) when
 # packaged, but resource files are inside the asar at resources/. Patch to always use
 # the asar-relative paths so Electron's transparent asar fs reads them correctly.
-if [ -f "$INDEX_JS" ] && grep -q 'Ce.app.isPackaged?process.resourcesPath' "$INDEX_JS"; then
+# Uses regex to match any minified variable names (survives minifier changes).
+if [ -f "$INDEX_JS" ] && grep -q '\.app\.isPackaged?process\.resourcesPath' "$INDEX_JS"; then
   echo "Patching resource paths for Linux..."
   # i18n locale files (resources/i18n/*.json)
-  sed -i 's/Ce\.app\.isPackaged?process\.resourcesPath:Je\.resolve(__dirname,"\.\.","\.\.","resources","i18n")/Je.resolve(__dirname,"..","..","resources","i18n")/g' "$INDEX_JS"
+  # Pattern: <any>.app.isPackaged?process.resourcesPath:<any>.resolve(...) -> <any>.resolve(...)
+  sed -i -E 's/[A-Za-z_$][A-Za-z0-9_$]*\.app\.isPackaged\?process\.resourcesPath:([A-Za-z_$][A-Za-z0-9_$]*\.resolve\(__dirname,"\.\.","\.\.","resources","i18n"\))/\1/g' "$INDEX_JS"
   # App icon and other resources (resources/)
-  sed -i 's/Ce\.app\.isPackaged?process\.resourcesPath:Ae\.resolve(__dirname,"\.\.","\.\.","resources")/Ae.resolve(__dirname,"..","..","resources")/g' "$INDEX_JS"
+  sed -i -E 's/[A-Za-z_$][A-Za-z0-9_$]*\.app\.isPackaged\?process\.resourcesPath:([A-Za-z_$][A-Za-z0-9_$]*\.resolve\(__dirname,"\.\.","\.\.","resources"\))/\1/g' "$INDEX_JS"
 fi
 
 # Fix icon: extract PNG from macOS .icns for Linux desktop integration
