@@ -11,32 +11,30 @@ Replaces macOS VM + Swift addon with direct process spawning on Linux.
                         │         app.asar (minified)      │
                         └──────────────┬──────────────────┘
                                        │
-              ┌────────────────────────┼────────────────────────┐
-              │                        │                        │
-   ┌──────────▼──────────┐  ┌─────────▼─────────┐  ┌──────────▼──────────┐
-   │   linux-loader.js   │  │ ipc-handler-setup  │  │ Swift Stub (index.js)│
-   │ (bootstrap, spoof,  │  │ (parallel handlers │  │ stubs/@ant/claude-   │
-   │  IPC, sessions.json)│  │  from asar extract)│  │ swift/js/index.js    │
-   └──────────┬──────────┘  └─────────┬─────────┘  └──────────┬──────────┘
-              │                        │                        │
-              │           ┌────────────┘                        │
-              │           │                                     │
-   ┌──────────▼───────────▼──┐                     ┌───────────▼──────────┐
-   │  cowork/sdk_bridge.js   │                     │   vm.spawn() / kill  │
-   │  (dead code for spawn;  │                     │   filterEnv()        │
-   │   kept for bridge state)│                     │   path translation   │
-   └─────────────────────────┘                     └───────────┬──────────┘
-                                                               │
-                                                    ┌──────────▼──────────┐
-                                                    │   Claude Code CLI   │
-                                                    │  (~/.local/bin/     │
-                                                    │        claude)      │
-                                                    └─────────────────────┘
+                       ┌───────────────┴───────────────────┐
+                       │                                   │
+            ┌──────────▼──────────┐             ┌──────────▼──────────┐
+            │  ipc-handler-setup  │             │ Swift Stub (index.js)│
+            │  (IPC handlers,     │             │ stubs/@ant/claude-   │
+            │   session state)    │             │ swift/js/index.js    │
+            └──────────┬──────────┘             └──────────┬──────────┘
+                       │                                   │
+            ┌──────────▼──────────┐             ┌──────────▼──────────┐
+            │  stubs/cowork/      │             │   vm.spawn() / kill  │
+            │  (15 orchestration  │             │   filterEnv()        │
+            │   modules: IPC tap, │             │   path translation   │
+            │   session store,    │             └──────────┬──────────┘
+            │   process mgr, ...) │                        │
+            └─────────────────────┘             ┌──────────▼──────────┐
+                                                │   Claude Code CLI   │
+                                                │  (~/.local/bin/     │
+                                                │        claude)      │
+                                                └─────────────────────┘
 ```
 
 **Critical**: The asar's own `LocalAgentModeSessionManager` drives the spawn lifecycle.
-It calls `vm.spawn()` on the Swift stub directly. `sdk_bridge.js` initializes but is NOT
-used for spawning. Do not add spawn logic to `sdk_bridge.js` expecting it to run.
+It calls `vm.spawn()` on the Swift stub directly. The stubs/cowork/ modules provide
+supporting orchestration (EIPC discovery, session persistence, process management).
 
 ## Current Status
 
@@ -49,15 +47,19 @@ used for spawning. Do not add spawn logic to `sdk_bridge.js` expecting it to run
 
 | File | Purpose | Modified by us? |
 |------|---------|-----------------|
-| `stubs/@ant/claude-swift/js/index.js` | **THE** critical stub. Replaces macOS Swift VM addon. Handles `vm.spawn()`, `filterEnv()`, path translation, mount symlinks, process I/O | YES — primary |
-| `linux-loader.js` | Electron bootstrap: platform spoofing, IPC handler registration, session lifecycle, `sessions.json` persistence, transcript migration | YES — primary |
-| `cowork/sdk_bridge.js` | SDK bridge class. Initializes but **spawn is dead code** — kept for bridge state/transcript/conversation ID extraction | YES — but largely unused |
-| `cowork/event_dispatch.js` | EIPC event dispatch, handler registration | YES — minor |
-| `linux-app-extracted/ipc-handler-setup.js` | Parallel IPC handler implementation extracted from asar. **Untracked build artifact** — changes here must mirror `linux-loader.js` | YES — parallel |
-| `test-launch.sh` | Launch script: `--password-store=gnome-libsecret`, Wayland/Ozone flags, asar repacking, applies patches idempotently | YES |
-| `install.sh` | Installer: downloads DMG, deploys stubs, applies all patches at install time | YES |
-| `stubs/frame-fix/frame-fix-wrapper.js` | Early bootstrap: TMPDIR fix, platform spoofing (darwin/14.0), VM marker files | YES |
-| `.claude/session-resume.md` | Detailed session-by-session changelog and testing checklist | YES |
+| `stubs/@ant/claude-swift/js/index.js` | **THE** critical stub. Replaces macOS Swift VM addon. Handles `vm.spawn()`, `filterEnv()`, path translation, mount symlinks, process I/O | YES -- primary |
+| `stubs/@ant/claude-native/index.js` | Auth (xdg-open), keyboard constants, platform helpers | YES -- primary |
+| `stubs/cowork/session_orchestrator.js` | Session lifecycle: start, stop, message routing, transcript coordination | YES -- primary |
+| `stubs/cowork/ipc_tap.js` | EIPC channel prefix auto-discovery from runtime handler registration | YES -- primary |
+| `stubs/cowork/asar_adapter.js` | Asar file operations with path traversal protection | YES -- primary |
+| `stubs/cowork/dirs.js` | XDG Base Directory paths, macOS-to-XDG path aliasing | YES -- primary |
+| `stubs/cowork/process_manager.js` | Process spawning with argument arrays, lifecycle management | YES -- primary |
+| `stubs/cowork/session_store.js` | Session persistence (sessions.json), hydration | YES -- primary |
+| `stubs/cowork/credential_classifier.js` | Credential detection patterns for token filtering | YES -- security |
+| `stubs/cowork/sessions_api.js` | Sessions API with CRLF guards, FD bounds checking | YES -- security |
+| `stubs/frame-fix/frame-fix-wrapper.js` | Early bootstrap: TMPDIR fix, platform spoofing, graceful shutdown | YES -- primary |
+| `launch.sh` | Launch script: password-store detection, Wayland/Ozone flags, Code tab binary fixup, asar repacking | YES |
+| `fetch-dmg.js` | Auto-download Claude DMG via Node.js (replaces Python/rnet) | YES |
 
 ## Patch Application Workflow
 
@@ -132,10 +134,10 @@ User sends message in webapp
 FILESYSTEM LAYOUT:
 
 /sessions/                                              ← ROOT SYMLINK (created by setup)
-  → ~/.local/share/claude-cowork/sessions/              ← ACTUAL HOST DIR (SESSIONS_BASE equivalent via symlink)
+  → ~/.config/Claude/local-agent-mode-sessions/sessions/
 
-~/Library/Application Support/Claude/
-  └── LocalAgentModeSessions/
+~/.config/Claude/
+  └── local-agent-mode-sessions/
       └── sessions/                                     ← SESSIONS_BASE (in Swift stub)
           └── <session-name>/                           ← e.g., optimistic-zealous-dirac
               └── mnt/
@@ -164,8 +166,8 @@ FILESYSTEM LAYOUT:
 5. Asar's `getTranscript()` looks in `<sessionStorageDir>/<sessionId>/.claude/projects/` — same place
 
 **If step 2 is missing** (the bug we fixed), the CLI sees `/sessions/<name>/mnt/.claude` which
-resolves via the root `/sessions/` symlink to `~/.local/share/claude-cowork/sessions/<name>/mnt/.claude/`
-— a completely different directory. Transcripts get written there, asar looks in the other place, finds nothing.
+resolves via the root `/sessions/` symlink to `~/.config/Claude/local-agent-mode-sessions/sessions/<name>/mnt/.claude/`.
+That bypasses the per-session `.claude` mount symlink, so transcripts get written to the wrong tree and the asar finds nothing on restart.
 
 ### Chain 3: Session Persistence Across Restarts
 
@@ -173,11 +175,11 @@ resolves via the root `/sessions/` symlink to `~/.local/share/claude-cowork/sess
 SAVE PATH (during session):
   Message sent → CLI returns session_id in stream-json
     → extractConversationId() captures it
-    → onConversationId callback → linux-loader.js saves to session object
+    → onConversationId callback → saves to session object
     → scheduleSave() → writes sessions.json
 
 LOAD PATH (on restart):
-  linux-loader.js startup
+  ipc-handler-setup.js startup
     → loadSessionState() reads sessions.json
     → hydrateSessionPayload() restores localAgentSessions Map
     → ensureAsarClaudeConfigDir() creates .claude/projects/ for each session
@@ -217,7 +219,7 @@ See "Critical: Auth Flow" section below for full details.
 
 ```
 Asar registers handlers via ipcMain.handle():
-  → linux-loader.js intercepts via patched _invokeHandlers.set
+  → ipc-handler-setup.js intercepts via patched _invokeHandlers.set
   → Registers our handler instead of (or alongside) the asar's
   → Handler format: $eipc_message$_<uuid>_$_<namespace>_$_<handlerName>
   → Namespaces: claude.web, claude.hybrid, claude.settings
@@ -269,11 +271,11 @@ and must authenticate via its own `CLAUDE_CODE_OAUTH_TOKEN` code path.
 
 | Log prefix | Source | Where |
 |------------|--------|-------|
-| `[TRACE]` | Swift stub `trace()` | `~/Library/Application Support/Claude/logs/claude-swift-trace.log` |
-| `[claude-swift]` | Swift stub `console.log()` | stdout (captured by test-launch.sh) |
-| `[Cowork]` | linux-loader.js | stdout |
+| `[TRACE]` | Swift stub `trace()` | `~/.local/state/claude-cowork/logs/claude-swift-trace.log` |
+| `[claude-swift]` | Swift stub `console.log()` | stdout (captured by launch.sh) |
+| `[Cowork]` | ipc-handler-setup.js | stdout |
 | `[ipc-setup]` | ipc-handler-setup.js | stdout |
-| `[sdk-bridge]` | sdk_bridge.js | stdout |
+| `[cowork]` | stubs/cowork/ modules | stdout |
 | `[MAIN_LOG]` | Asar's main process logger | stdout |
 | `[COWORK_VM]` | Asar's VM manager | stdout |
 | `[CONSOLE:N]` | Chromium renderer (webapp) | stdout (line N in source) |
@@ -281,7 +283,7 @@ and must authenticate via its own `CLAUDE_CODE_OAUTH_TOKEN` code path.
 ### Common issues and what to grep for
 
 **"Projects directory not found"** → asar can't find `<sessionDir>/.claude/projects/`.
-Fix: `ensureAsarClaudeConfigDir()` in linux-loader.js creates it.
+Fix: `ensureAsarClaudeConfigDir()` in `ipc-handler-setup.js` creates it.
 
 **"Session file not found for <uuid>"** → asar's `LocalSessionManager.getTranscript()`
 (NOT `LocalAgentModeSessions`) can't find the .jsonl in `~/.claude/projects/`.
@@ -294,7 +296,7 @@ use `local_<uuid>` as an API parameter. Cosmetic — local sessions use IPC, not
 modified to inject auth headers. See "Critical: Auth Flow" above.
 
 **Empty transcript after restart** → `CLAUDE_CONFIG_DIR` path mismatch. Check:
-1. `grep "Translated envVar CLAUDE_CONFIG_DIR" ~/Library/Application\ Support/Claude/logs/claude-swift-trace.log`
+1. `grep "Translated envVar CLAUDE_CONFIG_DIR" ~/.local/state/claude-cowork/logs/claude-swift-trace.log`
 2. The translated path should go through SESSIONS_BASE, not through /sessions/ symlink
 3. The .claude symlink in mnt/ should resolve to the asar session storage dir
 4. The .jsonl file should exist at `~/.config/Claude/local-agent-mode-sessions/.../<sessionId>/.claude/projects/<hash>/<ccId>.jsonl`
@@ -310,45 +312,63 @@ the asar. Run `./install.sh` to reapply patches, or check `test-launch.sh` appli
 
 ```bash
 # 1. Check what CLAUDE_CONFIG_DIR is set to (from trace log)
-grep "Translated envVar CLAUDE_CONFIG_DIR" ~/Library/Application\ Support/Claude/logs/claude-swift-trace.log
+grep "Translated envVar CLAUDE_CONFIG_DIR" ~/.local/state/claude-cowork/logs/claude-swift-trace.log
 
 # 2. Check where the .claude symlink points
-readlink ~/Library/Application\ Support/Claude/LocalAgentModeSessions/sessions/<session-name>/mnt/.claude
+readlink ~/.config/Claude/local-agent-mode-sessions/sessions/<session-name>/mnt/.claude
 
 # 3. Check if transcripts exist at the asar-expected location
 find ~/.config/Claude/local-agent-mode-sessions/ -name "*.jsonl" -path "*projects*"
 
-# 4. Check if transcripts are at the OLD wrong location
-find ~/.local/share/claude-cowork/sessions/ -name "*.jsonl" -path "*projects*"
+# 4. Check if transcripts were written under the raw session tree instead of the mounted config dir
+find ~/.config/Claude/local-agent-mode-sessions/sessions/ -name "*.jsonl" -path "*projects*"
 
 # 5. Check sessions.json for ccConversationId
 python3 -c "import json; d=json.load(open('$HOME/.config/Claude/LocalAgentModeSessions/sessions.json')); [print(s.get('sessionId','?'), s.get('ccConversationId','MISSING')) for s in d.get('sessions',[])]"
 ```
 
+## Local Additions (not upstream)
+
+### Global Config Symlinks (`symlinkGlobalConfig`)
+Cowork sessions use `CLAUDE_CONFIG_DIR` pointing to a per-session `.claude` dir,
+so the CLI can't find the user's global skills, commands, hooks, settings, or CLAUDE.md.
+On each spawn, `symlinkGlobalConfig()` in `session_orchestrator.js` selectively symlinks
+read-mostly global config from `~/.claude/` into the session dir while keeping
+session-specific dirs (projects, plans, backups) local for transcript isolation.
+
+Symlinked: `commands/`, `skills/`, `agents/`, `hooks/`, `plugins/`, `CLAUDE.md`,
+`settings.json`, `settings.local.json`.
+
+### PKGBUILD Locale Fix
+The app reads locale files (`en-US.json`, etc.) from `process.resourcesPath` at startup,
+which resolves to the system electron's resources dir -- not inside the asar. The PKGBUILD
+installs these JSON files to the electron resources directory.
+
 ## Known Issues
 
 - The `conversation_uuid` validation error in React Query logs is cosmetic (see Chain 3).
-- `sdk_bridge.js` spawn code is dead — the asar calls `vm.spawn()` directly. The bridge
-  code is kept for compatibility but should not be relied upon for spawn-time behavior.
 - The asar's built-in `localAgentModeSessionManager` has its own session storage
   (`~/.config/Claude/local-agent-mode-sessions/<user-id>/<org-id>/`) that is independent
   of our `sessions.json`. Our IPC handlers intercept all eipc calls so the asar's storage
   is bypassed, but any main-process code that queries the manager directly won't find
   our sessions.
-- `ipc-handler-setup.js` is an untracked build artifact from asar extraction. Changes
-  there must be kept in sync with `linux-loader.js` manually.
+- `ipc-handler-setup.js` is an untracked build artifact from asar extraction. It is the
+  primary IPC handler — edit it directly in `linux-app-extracted/`, then repack via `launch.sh`.
 
 ## Build / Test
 
 ```bash
+# Run all tests (215+ tests, 18 files)
+node --test tests/node/current-path/*.test.cjs
+
 # Launch cowork
-./test-launch.sh
+./launch.sh
 
 # Full log capture
-./test-launch.sh 2>&1 | tee ~/cowork-full-log.txt
+./launch.sh 2>&1 | tee ~/cowork-full-log.txt
 
 # Verify transcript path is correct after a session
-grep "Translated envVar CLAUDE_CONFIG_DIR" ~/Library/Application\ Support/Claude/logs/claude-swift-trace.log
+grep "Translated envVar CLAUDE_CONFIG_DIR" ~/.local/state/claude-cowork/logs/claude-swift-trace.log
 ```
 
 ## Code Style Notes
@@ -365,7 +385,7 @@ grep "Translated envVar CLAUDE_CONFIG_DIR" ~/Library/Application\ Support/Claude
    CLI use `CLAUDE_CODE_OAUTH_TOKEN` natively.
 
 2. **Projects directory not found** (2026-02-13): `.claude/projects/` didn't exist in session
-   storage dirs. Fix: `ensureAsarClaudeConfigDir()` creates it proactively.
+   storage dirs. Fix: `ensureAsarClaudeConfigDir()` in `ipc-handler-setup.js` creates it proactively.
 
 3. **Transcript path mismatch** (2026-02-13): `CLAUDE_CONFIG_DIR` env var contained a VM-internal
    path (`/sessions/...`) that resolved via the root `/sessions/` symlink to `~/.local/share/...`

@@ -8,6 +8,7 @@
 <br>
 
 ![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-v4.0.0-brightgreen?style=flat-square)
 ![Tested](https://img.shields.io/badge/tested-Arch%20Linux-1793D1?style=flat-square&logo=archlinux&logoColor=white)
 ![Status](https://img.shields.io/badge/status-Working-success?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)
@@ -38,6 +39,7 @@ Claude Cowork is a special Claude Desktop build that works inside a folder you p
 - **Unofficial research preview**: This is reverse-engineered and may break when Claude Desktop updates.
 - **Linux support**: Currently targets **Linux x86_64**. Wayland: auto-detected via `$WAYLAND_DISPLAY` / `$XDG_SESSION_TYPE` (Ozone backend).
 - **Access**: Requires a Claude account. The installer auto-downloads the Claude Desktop DMG; no macOS machine needed.
+- **Tests**: 215+ test cases across 18 test files validating IPC, path translation, security, and session persistence.
 
 ---
 
@@ -47,17 +49,17 @@ Claude Cowork is a special Claude Desktop build that works inside a folder you p
 |:-------|:--------|:-------|:------|
 | **Arch Linux** | Hyprland (Wayland) | Tested | Primary dev environment |
 | **Arch Linux** | KDE Plasma (Wayland) | Expected | KDE Wallet exposed via SecretService D-Bus |
-| **Arch Linux** | GNOME (Wayland) | Expected | Global shortcuts portal not implemented by GNOME yet |
+| **Arch Linux** | GNOME (Wayland) | Expected | Global shortcuts require manual DE config (GNOME lacks portal support) |
 | **Ubuntu 22.04+** | GNOME / X11 | Expected | gnome-keyring provides SecretService |
 | **Fedora 39+** | GNOME / KDE | Expected | May need `p7zip-plugins` for DMG extraction |
 | **Debian 12+** | Any | Expected | `p7zip-full` in apt |
 | **NixOS** | Any | Untested | Electron + bwrap sandboxing may need extra config |
-| **openSUSE** | Any | Untested | zypper path supported by installer |
+| **openSUSE** | Any | Tested | Uses `7zip` package (not `p7zip`); `nodejs-default` for Node.js |
 
 **Known caveats:**
 - Wayland compositors that don't implement the `GlobalShortcuts` portal (GNOME) won't have global hotkey support -- set a custom shortcut in your DE settings instead.
 - If `gnome-keyring` or another SecretService provider isn't running, the launcher falls back to `--password-store=basic` (credentials stored on disk, not in a keyring).
-- The `/sessions` root symlink requires `sudo` once during install. If your distro restricts root symlinks differently, point it manually: `sudo ln -s ~/.local/share/claude-cowork/sessions /sessions`.
+- The `/sessions` root symlink requires `sudo` once during install. If your distro restricts root symlinks differently, point it manually: `sudo ln -s "$HOME/.config/Claude/local-agent-mode-sessions/sessions" /sessions`.
 
 Run `./install.sh --doctor` (or `claude-desktop --doctor`) after install to validate your environment.
 
@@ -65,14 +67,14 @@ Run `./install.sh --doctor` (or `claude-desktop --doctor`) after install to vali
 
 ## ![](.github/assets/icons/checkbox-24x24.png) Requirements
 
-- **Linux x86_64** (tested on Arch Linux, kernel 6.18.7)
+- **Linux x86_64** (tested on Arch Linux, kernel 6.18.13)
 - **Node.js 18+** / npm
 - **Electron** (system package or npm global)
 - **asar** (`npm install -g @electron/asar`)
-- **p7zip** (to extract the macOS DMG)
+- **p7zip** (to extract the macOS DMG; openSUSE uses `7zip` instead)
 - **bubblewrap** (sandbox isolation)
-- **Python 3.11+** (for auto-download and patches)
-- **Claude account** for Cowork access
+- **Python 3.11+** (optional, for `enable-cowork.py` patching — the installer uses Node.js to download DMGs)
+- **Claude Pro** (or higher) subscription for Cowork access
 - **Secret service provider** (optional) -- gnome-keyring, KDE Wallet, or KeePassXC for secure credential storage. Without one, the launcher falls back to `--password-store=basic`.
 
 ---
@@ -84,7 +86,7 @@ Run `./install.sh --doctor` (or `claude-desktop --doctor`) after install to vali
 ```bash
 git clone https://github.com/johnzfitch/claude-cowork-linux.git
 cd claude-cowork-linux
-./install.sh          # auto-downloads the latest DMG
+./install.sh          # auto-downloads the latest DMG via Node.js
 claude-desktop
 ```
 
@@ -100,7 +102,7 @@ yay -S claude-cowork-linux       # auto-downloads the latest DMG
 bash <(curl -fsSL https://raw.githubusercontent.com/johnzfitch/claude-cowork-linux/master/install.sh)
 ```
 
-The installer automatically downloads the latest Claude Desktop DMG (using [rnet](https://github.com/nicholasgasior/rnet) to bypass Cloudflare on the API endpoint, then curl for the CDN download). You can also provide a DMG manually:
+The installer automatically downloads the latest Claude Desktop DMG using Node.js (`scripts/fetch-dmg.js`). You can also provide a DMG manually:
 
 ```bash
 ./install.sh ~/Downloads/Claude-*.dmg
@@ -119,15 +121,10 @@ CLAUDE_DMG=~/Downloads/Claude-1.1.4010.dmg ./install.sh
 ┌─────────────────────────────────────────────────────────────────┐
 │                     Claude Desktop (Electron)                   │
 ├─────────────────────────────────────────────────────────────────┤
-│  Main Process (index.js)                                        │
-│  ├── Platform headers: darwin/14.0 (spoofed)                    │
-│  ├── Platform gate: patched for Linux support                   │
-│  └── LocalAgentModeSessionManager                               │
-├─────────────────────────────────────────────────────────────────┤
 │  @ant/claude-swift (STUBBED)                                    │
 │  ├── vm.setEventCallbacks() → Register process event handlers   │
 │  ├── vm.startVM() → No-op (we're already on Linux)              │
-│  ├── vm.spawn() → Creates mount symlinks, spawns processes      │
+│  ├── vm.spawn() → Delegates to session orchestrator             │
 │  ├── vm.kill() → Kills spawned processes                        │
 │  └── vm.writeStdin() → Writes to process stdin                  │
 ├─────────────────────────────────────────────────────────────────┤
@@ -135,8 +132,26 @@ CLAUDE_DMG=~/Downloads/Claude-1.1.4010.dmg ./install.sh
 │  ├── AuthRequest → Opens system browser (xdg-open)              │
 │  └── Platform helpers → Minimal compatibility shims             │
 ├─────────────────────────────────────────────────────────────────┤
+│  stubs/cowork/ — Orchestration Layer (15 modules)               │
+│  ├── session_orchestrator.js   → Coordinates spawn lifecycle   │
+│  ├── asar_adapter.js            → Asar IPC API compatibility    │
+│  ├── process_manager.js         → Process lifecycle & I/O       │
+│  ├── resume_coordinator.js      → Session resume logic          │
+│  ├── sessions_api.js            → Session CRUD operations       │
+│  ├── session_store.js           → In-memory session state       │
+│  ├── transcript_store.js        → Transcript persistence        │
+│  ├── file_registry.js           → Working directory tracking    │
+│  ├── file_watch_manager.js      → File change detection         │
+│  ├── stream_protocol.js         → JSON-RPC stream parsing       │
+│  ├── credential_classifier.js   → Token leak prevention         │
+│  ├── eipc_channel.js            → EIPC message protocol         │
+│  ├── ipc_tap.js                 → IPC channel discovery         │
+│  ├── dirs.js                    → XDG directory resolution      │
+│  └── file_identity.js           → Path normalization            │
+├─────────────────────────────────────────────────────────────────┤
 │  Claude Code Binary                                             │
-│  └── ~/.local/bin/claude or ~/.config/Claude/claude-code-vm/*/claude │
+│  └── Resolved from ~/.local/bin, mise/asdf shims, PATH, etc.   │
+│      (launch.sh replaces macOS Mach-O binary with Linux symlink)│
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -147,24 +162,24 @@ The stub translates VM paths to host paths:
 | VM Path | Host Path |
 |:--------|:----------|
 | `/usr/local/bin/claude` or `claude` | Resolved via `~/.local/bin/claude`, `~/.config/Claude/claude-code-vm/{version}/claude`, or PATH |
-| `/sessions/...` | `~/.local/share/claude-cowork/sessions/...` |
+| `/sessions/...` | `~/.config/Claude/local-agent-mode-sessions/sessions/...` |
 
 ### Mount Symlinks
 
 When you select a folder in Cowork, the stub creates symlinks to make it accessible at the expected VM path:
 
 ```
-~/.local/share/claude-cowork/sessions/<session-name>/mnt/
+~/.config/Claude/local-agent-mode-sessions/sessions/<session-name>/mnt/
 ├── <folder>  → /home/user/path/to/selected/folder (symlink)
-├── .claude   → ~/.config/Claude/.../session/.claude (symlink)
-├── .skills   → ~/.config/Claude/.../skills-plugin/... (symlink)
+├── .claude   → ~/.config/Claude/local-agent-mode-sessions/.../session/.claude (symlink)
+├── .skills   → ~/.config/Claude/local-agent-mode-sessions/skills-plugin/... (symlink)
 └── uploads/  (directory for file uploads)
 ```
 
 The `additionalMounts` parameter from Claude Desktop provides the mapping between mount names and host paths.
 
 > [!NOTE]
-> The Claude Code binary expects `/sessions` to exist. `install.sh` creates `/sessions` as a symlink into `~/.local/share/claude-cowork/sessions` (requires `sudo` once) so you don't need a world-writable root directory.
+> The Claude Code binary expects `/sessions` to exist. `install.sh` creates `/sessions` as a symlink into `~/.config/Claude/local-agent-mode-sessions/sessions` (requires `sudo` once) so you don't need a world-writable root directory.
 
 ---
 
@@ -187,7 +202,7 @@ This makes the server think we're on macOS 14 (Sonoma), enabling Cowork features
 <details>
 <summary><strong>2. Platform Gate Bypass</strong></summary>
 
-The platform-gate function (minified name changes per build — `xPt()` in v1.1.3963, `wj()` in older builds) checks if Cowork is supported. `patches/enable-cowork.py` finds it automatically and replaces it to unconditionally return `{status: "supported"}`.
+The platform-gate function (minified name changes per build — `xPt()` in v1.1.3963, `wj()` in older builds) checks if Cowork is supported. `enable-cowork.py` finds it automatically and replaces it to unconditionally return `{status: "supported"}`.
 
 </details>
 
@@ -208,7 +223,7 @@ Uses regex capture groups (`[A-Za-z_$][A-Za-z0-9_$]*`) instead of hardcoded vari
 The original `@ant/claude-swift` uses Apple's Virtualization Framework. Our stub:
 
 - Implements the same API surface
-- Uses Node.js `child_process` to spawn real processes
+- Delegates spawn logic to `session_orchestrator.js` for proper lifecycle management
 - Line-buffers JSON output for proper stream parsing
 - Translates VM paths to host paths
 
@@ -224,19 +239,40 @@ The app also expects `@ant/claude-native` (a macOS-specific native module). Our 
 </details>
 
 <details>
-<summary><strong>5. Direct Execution</strong></summary>
+<summary><strong>5. Session Orchestration Layer</strong></summary>
+
+The `stubs/cowork/` orchestration layer provides 15 modules that handle session lifecycle, IPC communication, transcript persistence, and security:
+
+- **session_orchestrator.js** coordinates all spawn operations, mount symlinks, and process cleanup
+- **credential_classifier.js** prevents auth token leakage to spawned processes
+- **ipc_tap.js** discovers EIPC channels at runtime by tapping `ipcMain._invokeHandlers.set()`
+- **transcript_store.js** persists conversation history to `~/.config/Claude/local-agent-mode-sessions/`
+- **file_watch_manager.js** detects file changes in the working directory
+
+All modules follow XDG Base Directory conventions and are tested with 215+ test cases.
+
+</details>
+
+<details>
+<summary><strong>6. Direct Execution</strong></summary>
 
 On macOS, Cowork runs a Linux VM. On Linux, we skip the VM entirely and run the Claude Code binary directly on the host. This is actually simpler and faster!
 
 The stub resolves the binary in priority order:
 ```
-~/.config/Claude/claude-code-vm/{version}/claude    (downloaded by Desktop)
 $CLAUDE_CODE_PATH                                    (explicit override)
+~/.config/Claude/claude-code-vm/{version}/claude    (downloaded by Desktop)
 ~/.local/bin/claude                                  (npm/bun global)
 ~/.npm-global/bin/claude
 /usr/local/bin/claude
 /usr/bin/claude
+/home/linuxbrew/.linuxbrew/bin/claude               (Linuxbrew system)
+~/.linuxbrew/bin/claude                              (Linuxbrew user)
+~/.local/share/mise/shims/claude                     (mise version manager)
+~/.asdf/shims/claude                                 (asdf version manager)
 ```
+
+**Code tab binary fixup**: `launch.sh` automatically detects if the Claude Code binary in the asar is a macOS Mach-O binary and replaces it with a symlink to the host Linux binary. This enables the Code tab to work seamlessly.
 
 </details>
 
@@ -247,34 +283,67 @@ $CLAUDE_CODE_PATH                                    (explicit override)
 ```
 claude-cowork-linux/
 ├── stubs/
-│   ├── @ant/claude-swift/js/index.js   # Primary stub: vm.spawn(), filterEnv(), path translation
+│   ├── @ant/claude-swift/js/index.js   # Primary stub: vm.spawn() → delegates to orchestrator
 │   ├── @ant/claude-native/index.js     # Auth (xdg-open), keyboard constants, platform helpers
+│   ├── cowork/                         # Orchestration layer (15 modules)
+│   │   ├── session_orchestrator.js     # Spawn lifecycle coordinator
+│   │   ├── asar_adapter.js             # Asar IPC API compatibility
+│   │   ├── process_manager.js          # Process lifecycle & I/O
+│   │   ├── resume_coordinator.js       # Session resume logic
+│   │   ├── sessions_api.js             # Session CRUD operations
+│   │   ├── session_store.js            # In-memory session state
+│   │   ├── transcript_store.js         # Transcript persistence
+│   │   ├── file_registry.js            # Working directory tracking
+│   │   ├── file_watch_manager.js       # File change detection
+│   │   ├── stream_protocol.js          # JSON-RPC stream parsing
+│   │   ├── credential_classifier.js    # Token leak prevention
+│   │   ├── eipc_channel.js             # EIPC message protocol
+│   │   ├── ipc_tap.js                  # IPC channel discovery
+│   │   ├── dirs.js                     # XDG directory resolution
+│   │   └── file_identity.js            # Path normalization
 │   └── frame-fix/
-│       ├── frame-fix-wrapper.js        # Early bootstrap: TMPDIR fix, platform spoofing, VM markers
+│       ├── frame-fix-wrapper.js        # Early bootstrap: TMPDIR fix, platform spoofing, graceful shutdown
 │       └── frame-fix-entry.js          # Entry point: loads frame-fix-wrapper then main index.js
-├── cowork/
-│   ├── event_dispatch.js               # EIPC event dispatch for LocalAgentModeSessions
-│   └── sdk_bridge.js                   # SDK bridge (spawn dead code, kept for session state)
-├── tools/
-│   └── fetch-dmg.py                    # Auto-download Claude DMG via rnet (Cloudflare bypass)
-├── patches/
-│   └── enable-cowork.py                # Patches platform gate to return {status:"supported"}
+├── tests/
+│   ├── node/current-path/             # 18 test files, 215+ node:test cases
+│   │   ├── asar_adapter.test.cjs
+│   │   ├── credential_classifier.test.cjs
+│   │   ├── dirs.test.cjs
+│   │   ├── eipc_channel.test.cjs
+│   │   ├── file_identity.test.cjs
+│   │   ├── file_registry.test.cjs
+│   │   ├── file_watch_manager.test.cjs
+│   │   ├── ipc_tap.test.cjs
+│   │   ├── process_manager.test.cjs
+│   │   ├── resume_coordinator.test.cjs
+│   │   ├── session_orchestrator.test.cjs
+│   │   ├── session_store.test.cjs
+│   │   ├── sessions_api.test.cjs
+│   │   ├── stream_protocol.test.cjs
+│   │   ├── transcript_store.test.cjs
+│   │   └── ... (integration tests)
+│   ├── test-install-paths.sh          # 8-stage install validation (static analysis → Docker)
+│   └── Dockerfile.test                # Arch Linux container for full install testing
+├── scripts/
+│   ├── fetch-dmg.js                   # Auto-download Claude DMG via Node.js fetch
+│   └── enable-cowork.py               # Patches platform gate to return {status:"supported"}
 ├── docs/
-│   ├── extensions.md                   # MCP and Chrome Extension integration overview
-│   ├── known-issues.md                 # Safe Storage encryption, keyring setup
-│   └── safestorage-tokens.md           # How to persist tokens across restarts
+│   ├── FAQ.md                         # Detailed troubleshooting guide
+│   ├── extensions.md                  # MCP and Chrome Extension integration overview
+│   ├── known-issues.md                # Safe Storage encryption, keyring setup
+│   └── safestorage-tokens.md          # How to persist tokens across restarts
 ├── config/
-│   └── hyprland/claude.conf            # Optional: Hyprland window rules
-├── .github/assets/                     # README icons and hero image
-├── linux-loader.js                     # Entry point: platform spoofing, IPC setup, session lifecycle
-├── install.sh                          # Installer: DMG download, stub deployment, patches (cowork gate, resource paths, titlebar, entry point), --doctor diagnostics
-├── test-launch.sh                      # Dev launcher: repacks asar, applies patches idempotently, detects password store, runs electron
-├── test-launch-devtools.sh             # Dev launcher with --inspect (Node.js DevTools)
-├── test-flow.sh                        # Env var checks, stub URL validation, log scanning
-├── PKGBUILD                            # Arch Linux AUR package definition
-├── OAUTH-COMPLIANCE.md                 # OAuth token handling audit
-├── CLAUDE.md                           # Project guide and critical paths
-├── README.md                           # This file
+│   └── hyprland/claude.conf           # Optional: Hyprland window rules
+├── .github/assets/                    # README icons and hero image
+├── install.sh                         # Installer + --doctor preflight diagnostics
+├── launch.sh                          # Launcher: syncs stubs, repacks asar, runs electron
+├── launch-devtools.sh                 # Launcher with --inspect (Node.js DevTools)
+├── validate.sh                        # Env var checks, stub URL validation, log scanning
+├── PKGBUILD                           # Arch Linux AUR package definition
+├── docs/releases/                     # Per-version release notes
+├── docs/OAUTH-COMPLIANCE.md           # OAuth token handling audit
+├── CLAUDE.md                          # Project guide and critical paths
+├── README.md                          # This file
 └── LICENSE
 ```
 
@@ -321,6 +390,7 @@ rm -rf /tmp/claude-extract
 ```bash
 # Copy our stubs over the original modules
 cp -r stubs/@ant/* linux-app-extracted/node_modules/@ant/
+cp -r stubs/cowork linux-app-extracted/node_modules/
 ```
 
 </details>
@@ -331,20 +401,7 @@ cp -r stubs/@ant/* linux-app-extracted/node_modules/@ant/
 The installer applies several patches to make Cowork work on Linux. For manual installation:
 
 ```bash
-# 1. Cowork feature gate (auto-detects minified function name)
-python3 patches/enable-cowork.py linux-app-extracted/.vite/build/index.js
-
-# 2. Fix entry point for native window frames
-sed -i 's|"main":.*"\.vite/build/index\.pre\.js"|"main": "frame-fix-entry.js"|' linux-app-extracted/package.json
-
-# 3. Remove macOS titlebar options
-INDEX_JS="linux-app-extracted/.vite/build/index.js"
-sed -i 's/titleBarStyle:"hidden",titleBarOverlay:[A-Za-z0-9_]\+,trafficLightPosition:[A-Za-z0-9_]\+,//g' "$INDEX_JS"
-sed -i 's/titleBarStyle:"hiddenInset",autoHideMenuBar:!0,skipTaskbar:!0/autoHideMenuBar:!0/g' "$INDEX_JS"
-
-# 4. Fix resource paths (i18n locale files, app icons)
-sed -i -E 's/[A-Za-z_$][A-Za-z0-9_$]*\.app\.isPackaged\?process\.resourcesPath:([A-Za-z_$][A-Za-z0-9_$]*\.resolve\(__dirname,"\.\.","\.\.","resources","i18n"\))/\1/g' "$INDEX_JS"
-sed -i -E 's/[A-Za-z_$][A-Za-z0-9_$]*\.app\.isPackaged\?process\.resourcesPath:([A-Za-z_$][A-Za-z0-9_$]*\.resolve\(__dirname,"\.\.","\.\.","resources"\))/\1/g' "$INDEX_JS"
+python3 scripts/enable-cowork.py linux-app-extracted/.vite/build/index.js
 ```
 
 The resource path patches use regex to match any minified variable names, making them resilient to minifier changes across Claude Desktop versions.
@@ -356,11 +413,11 @@ The resource path patches use regex to match any minified variable names, making
 
 ```bash
 # Create user session directory
-mkdir -p ~/.local/share/claude-cowork/sessions
-chmod 700 ~/.local/share/claude-cowork/sessions
+mkdir -p "$HOME/.config/Claude/local-agent-mode-sessions/sessions"
+chmod 700 "$HOME/.config/Claude/local-agent-mode-sessions/sessions"
 
 # Create symlink (requires sudo once)
-sudo ln -s ~/.local/share/claude-cowork/sessions /sessions
+sudo ln -s "$HOME/.config/Claude/local-agent-mode-sessions/sessions" /sessions
 ```
 
 </details>
@@ -382,6 +439,8 @@ npm install -g electron @electron/asar
 
 ## ![](.github/assets/icons/warning-24x24.png) Troubleshooting
 
+For detailed troubleshooting guides, see **[docs/FAQ.md](docs/FAQ.md)**.
+
 <details>
 <summary><strong>Verify patches were applied</strong></summary>
 
@@ -401,8 +460,8 @@ The patch replaces the platform-gate function to return `{status:"supported"}` u
 Create a symlink to user space instead of a world-writable directory:
 
 ```bash
-mkdir -p ~/.local/share/claude-cowork/sessions
-sudo ln -s ~/.local/share/claude-cowork/sessions /sessions
+mkdir -p "$HOME/.config/Claude/local-agent-mode-sessions/sessions"
+sudo ln -s "$HOME/.config/Claude/local-agent-mode-sessions/sessions" /sessions
 ```
 
 </details>
@@ -413,7 +472,7 @@ sudo ln -s ~/.local/share/claude-cowork/sessions /sessions
 JSON parsing issue. The stub uses line buffering to send complete JSON objects. If this persists, check the trace log:
 
 ```bash
-cat ~/.local/share/claude-cowork/logs/claude-swift-trace.log
+cat ~/.local/state/claude-cowork/logs/claude-swift-trace.log
 ```
 
 </details>
@@ -435,7 +494,7 @@ Run `claude-desktop --doctor` first to check your environment. Then verify:
 Check stderr in the trace log for the actual error:
 
 ```bash
-tail -50 ~/.local/share/claude-cowork/logs/claude-swift-trace.log
+tail -50 ~/.local/state/claude-cowork/logs/claude-swift-trace.log
 ```
 
 Common issues:
@@ -452,6 +511,18 @@ This means the stub isn't exporting methods correctly. The app expects:
 - `module.default.vm.setEventCallbacks()` — NOT on the class directly
 
 Ensure the stub has methods on the `this.vm` object, not just the class.
+
+</details>
+
+<details>
+<summary><strong>App won't relaunch / appears to do nothing</strong></summary>
+
+A previous instance may not have shut down cleanly, leaving a stale lock file. Clear it and relaunch:
+
+```bash
+rm -f ~/.config/Claude/SingletonLock ~/.config/Claude/SingletonSocket ~/.config/Claude/SingletonCookie
+claude-desktop
+```
 
 </details>
 
@@ -487,10 +558,13 @@ If you're developing and manually repacking the asar, the patches are applied au
 ## ![](.github/assets/icons/console-24x24.png) Development
 
 ```bash
-./test-launch.sh              # repacks asar automatically if stubs changed
-./test-launch-devtools.sh     # with Node.js inspector
-./test-flow.sh                # env var checks, stub URL validation, log errors
+./launch.sh                   # repacks asar automatically if stubs changed
+./launch-devtools.sh          # with Node.js inspector
+./validate.sh                 # env var checks, stub URL validation, log errors
 ./install.sh --doctor         # preflight: binaries, node, CLI, /sessions, secret service, patches
+
+# Run tests
+node --test tests/node/current-path/*.test.cjs
 ```
 
 ### Debug Logging
@@ -506,18 +580,18 @@ export CLAUDE_COWORK_DEBUG=1
 export ELECTRON_ENABLE_LOGGING=1
 
 # Clear old logs
-rm -f ~/.local/share/claude-cowork/logs/claude-swift-trace.log
+rm -f ~/.local/state/claude-cowork/logs/claude-swift-trace.log
 
 # Run with output capture
-./test-launch.sh 2>&1 | tee /tmp/claude-full.log
+./launch.sh 2>&1 | tee /tmp/claude-full.log
 
 # In another terminal, watch the trace
-tail -f ~/.local/share/claude-cowork/logs/claude-swift-trace.log
+tail -f ~/.local/state/claude-cowork/logs/claude-swift-trace.log
 ```
 
 ### Trace Log Format
 
-The stub writes to `~/.local/share/claude-cowork/logs/claude-swift-trace.log`:
+The stub writes to `~/.local/state/claude-cowork/logs/claude-swift-trace.log`:
 
 ```
 [timestamp] === MODULE LOADING ===
@@ -543,6 +617,9 @@ This project includes security hardening:
 - **Symlink for /sessions** - No world-writable directories
 - **URL origin validation** - `Auth_$_doAuthInBrowser` and `AuthRequest.start()` enforce Anthropic-only domains
 - **OAuth compliance** - `BLOCKED_ENV_KEY_PATTERN` + `CREDENTIAL_EXEMPT_KEYS` prevent token leakage to subprocesses
+- **Credential classification** - `credential_classifier.js` enforces strict token leak prevention with allowlist-based exemptions
+- **CRLF guards** - Stream parsers reject CRLF injection attempts in JSON-RPC messages
+- **FD bounds checking** - File descriptor limits enforced on spawned processes to prevent resource exhaustion
 
 ---
 
@@ -564,6 +641,8 @@ Reverse engineered and implemented by examining the Claude Desktop Electron app 
 **Contributors:**
 - [@Boermt-die-Buse](https://github.com/Boermt-die-Buse) -- Linux UI fixes: native window frames, titlebar patch, icon extraction
 - [@JaPossert](https://github.com/JaPossert) -- Resources copy fix, Wayland global shortcuts report
+- [@alpham8](https://github.com/alpham8) -- openSUSE compatibility fixes, binary resolution paths, Swift stub method stubs
+- [@matiasandina](https://github.com/matiasandina) -- icon fix and terminal detach proposals (issue #37)
 
 ---
 

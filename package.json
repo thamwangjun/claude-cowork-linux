@@ -1,9 +1,10 @@
 {
   "name": "claude-cowork-linux",
-  "version": "1.0.0",
+  "version": "4.0.0",
   "description": "Linux port of Claude Desktop Cowork (Local Agent Mode)",
   "private": true,
   "devDependencies": {
-    "@electron/asar": "^3.2.0"
+    "@electron/asar": "^3.2.0",
+    "devtron": "^1.4.0"
   }
 }

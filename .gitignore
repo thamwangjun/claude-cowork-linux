@@ -3,6 +3,7 @@ app
 app/
 app-extracted/
 linux-app-extracted/
+mnt/
 squashfs-root/
 claude-app-*/
 extracted-mac-claude-desktop-*/
@@ -27,6 +28,12 @@ package-lock.json
 /tmp/
 
 # Working/investigation files (keep repo clean)
+
+# Audit artifacts
+AUDIT-REPORT.md
+IMPLEMENTATION-GUIDE.md
+code-audit.sql
+docs/frame-fix-wrapper-audit.md
 /archive/
 AGENT_HANDOFF.md
 ARCHITECTURE_MAP.md
@@ -48,8 +55,10 @@ TEST_RESULTS.md
 # Build artifacts
 *.exe
 *.nupkg
+*.pkg.tar.*
 pkg/
 src/
+claude-cowork-linux/
 
 # Debug scripts (not needed for users)
 analyze-logs.sh
@@ -75,14 +84,30 @@ claude-launcher-fixed.sh
 # Internal docs (may contain paths, session IDs, etc.)
 docs/plans/
 docs/logs/
+docs/handoff-*.md
 docs/ARCHITECTURE.md
 ARCHITECTURE.md
+PLAN-*.md
 auth_code_reference.txt
 auth_findings_summary.md
 
-# Local Claude Code config (session notes, local settings)
-.claude/session-resume.md
-.claude/settings.local.json
+# Tests that depend on local webapp dumps
+tests/node/current-path/webapp_conformance.test.cjs
+
+# Dev artifacts
+AGENTS.md
+HANDOFF*.md
+REVIEW-*.md
+server.pid
+server.log
+cowork-logs.txt
+data/
+target/
+local-*
+
+# Local Claude Code config
+.claude/
+.mcp.json
 
 # OS files
 .DS_Store
@@ -95,3 +120,6 @@ Thumbs.db
 .idea/
 .vscode/
 install-oneclick.sh.backup*
+__pycache__/
+FAST-PASS-AUDIT.md
+LONG_AUDIT.md

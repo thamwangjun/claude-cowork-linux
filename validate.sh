@@ -1,6 +1,6 @@
 #!/bin/bash
-# Claude Desktop Linux - Test Flow
-# Tests the Wayland/GPU fixes and stub refactoring
+# Claude Desktop Linux — Validate
+# Env var checks, stub URL validation, log scanning
 
 set -e
 
@@ -16,14 +16,15 @@ info() { echo -e "${BLUE}[INFO]${NC} $*"; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 step() { echo -e "\n${YELLOW}=== $* ===${NC}"; }
 
-cd /home/zack/dev/claude-cowork-linux
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
 step "1. Environment Check"
 
 # Check problematic vars are disabled
-if env | grep -qE "^CLAUDE_DEV_TOOLS=|^CLAUDE_USE_WAYLAND=|^ENABLE_WAYLAND=|^DISABLE_DBUS_CONFIG="; then
+if env | grep -qE "^CLAUDE_DEVTOOLS=|^CLAUDE_USE_WAYLAND=|^ENABLE_WAYLAND=|^DISABLE_DBUS_CONFIG="; then
     fail "Problematic env vars still set. Run: source ~/.zshrc"
-    env | grep -E "^CLAUDE_DEV_TOOLS=|^CLAUDE_USE_WAYLAND=|^ENABLE_WAYLAND=|^DISABLE_DBUS_CONFIG=" || true
+    env | grep -E "^CLAUDE_DEVTOOLS=|^CLAUDE_USE_WAYLAND=|^ENABLE_WAYLAND=|^DISABLE_DBUS_CONFIG=" || true
     echo ""
     warn "Fix: source ~/.zshrc (or open new terminal)"
 else
@@ -72,7 +73,7 @@ fi
 
 step "4. Script Syntax Check"
 
-for script in test-launch.sh install.sh; do
+for script in launch.sh install.sh; do
     if [[ -f "$script" ]]; then
         if bash -n "$script" 2>/dev/null; then
             pass "$script syntax OK"
@@ -84,7 +85,7 @@ done
 
 step "5. Log Directory"
 
-LOG_DIR="$HOME/.local/share/claude-cowork/logs"
+LOG_DIR="${CLAUDE_LOG_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/claude-cowork/logs}"
 if [[ -d "$LOG_DIR" ]]; then
     pass "Log directory exists: $LOG_DIR"
     ls -lh "$LOG_DIR" 2>/dev/null | tail -5
@@ -127,7 +128,7 @@ echo ""
 info "Pre-flight checks complete."
 echo ""
 echo "To launch Claude Desktop:"
-echo "  ./test-launch.sh"
+echo "  ./launch.sh"
 echo ""
 echo "Watch for:"
 echo "  - 'Wayland detected' message"
@@ -144,5 +145,5 @@ read -p "Launch now? [y/N] " -n 1 -r
 echo
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     info "Launching Claude Desktop..."
-    exec ./test-launch.sh
+    exec ./launch.sh
 fi
