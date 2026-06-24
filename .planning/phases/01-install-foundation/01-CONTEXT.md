@@ -18,7 +18,7 @@ Requirements in scope: INST-01..06, PATH-01..03, PLAT-01, PLAT-04.
 ### Patched app location & launch UX
 - **D-01:** The patched bundle lives at `~/Applications/Claude.app`. `install-macos.sh` copies the official `/Applications/Claude.app` to `~/Applications/`, patches the copy, and re-signs it there. The official `/Applications/Claude.app` is left untouched.
 - **D-02:** Launch is via normal macOS affordances (Spotlight / Dock / `open -a`), like any installed app — not script-only. `launch-macos.sh` exists primarily for the dev/test loop and the auto-update warning check (D-08), not as the only entry point.
-- **D-03:** Rationale: `~/Applications` is user-writable, so the App Management TCC gate (Pitfall 1) never fires — no permission grant required. Keeps the official copy as a clean fallback.
+- **D-03 [informational]:** Rationale for D-01/D-02: `~/Applications` is user-writable, so the App Management TCC gate (Pitfall 1) never fires — no permission grant required. Keeps the official copy as a clean fallback. (No separate implementation tracking — verified implicitly by D-01's copy-to-`~/Applications` step.)
 
 ### Script structure (macOS vs unified)
 - **D-04:** New, separate `install-macos.sh` and `launch-macos.sh`. The existing Linux `install.sh` / `launch.sh` are left untouched.
