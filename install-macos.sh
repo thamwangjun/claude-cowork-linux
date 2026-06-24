@@ -360,14 +360,22 @@ seal_bundle() {
     # --- Step 8: ad-hoc re-sign, preserving identifier (INST-04, Pitfall 12) ---
     # Capture the official bundle's identifier first so we can assert it is
     # unchanged after the ad-hoc sign.
+    # WR-03: under `set -o pipefail`, a non-zero codesign in this pipeline would
+    # abort the whole script with an opaque exit instead of the intended
+    # "couldn't read identifier" diagnostic. Capture with `|| true`, then treat a
+    # missing official identifier as FATAL — the whole point is to assert the
+    # copy's identifier is unchanged, so a silently-empty value must not let the
+    # Pitfall-12 check be skipped (line below previously only fired when non-empty).
     local official_id
-    official_id=$(codesign -dv "$OFFICIAL_APP" 2>&1 | sed -n 's/^Identifier=//p')
+    official_id=$(codesign -dv "$OFFICIAL_APP" 2>&1 | sed -n 's/^Identifier=//p' || true)
+    [[ -n "$official_id" ]] || die "Could not read official bundle identifier from $OFFICIAL_APP — refusing to seal (Pitfall 12 identifier check would be skipped)"
     log_info "  ad-hoc re-sign (codesign --force --deep --sign -)"
     codesign --force --deep --sign - "$COPY_APP" || die "codesign re-sign failed"
     codesign --verify --deep --strict "$COPY_APP" || die "codesign --verify --deep --strict failed (bundle invalid)"
     local copy_id
-    copy_id=$(codesign -dv "$COPY_APP" 2>&1 | sed -n 's/^Identifier=//p')
-    if [[ -n "$official_id" && "$copy_id" != "$official_id" ]]; then
+    copy_id=$(codesign -dv "$COPY_APP" 2>&1 | sed -n 's/^Identifier=//p' || true)
+    [[ -n "$copy_id" ]] || die "Could not read re-signed bundle identifier from $COPY_APP — refusing to seal (Pitfall 12 identifier check would be skipped)"
+    if [[ "$copy_id" != "$official_id" ]]; then
         die "Bundle identifier changed during re-sign ($official_id -> $copy_id) — Keychain OAuth would break (Pitfall 12)"
     fi
     log_success "  re-signed; identifier preserved ($copy_id) (INST-04, Pitfall 12)"
