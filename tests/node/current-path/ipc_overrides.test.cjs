@@ -13,7 +13,12 @@ const {
 } = require('../../../stubs/cowork/ipc_overrides.js');
 
 function createTempDir(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cowork-ipc-overrides-'));
+  // Root the fixture under the home dir (an allowed FS root) rather than
+  // os.tmpdir(): readLocalFile enforces isPathWithinAllowedRoots, whose
+  // allowlist is [homedir, /tmp]. On macOS os.tmpdir() realpath()s to
+  // /private/var/folders/... — outside that allowlist — so a tmpdir fixture
+  // is rejected on darwin. The home dir is an allowed root on every host.
+  const dir = fs.mkdtempSync(path.join(os.homedir(), '.cowork-ipc-overrides-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

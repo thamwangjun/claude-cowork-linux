@@ -18,10 +18,15 @@ describe('mount root bound', () => {
     assert.equal(isMountRootTooBroad('/', '/home/alice'), true);
   });
 
-  test('refuses two-segment paths like /home/user, /var/tmp, /opt/foo', () => {
+  test('refuses two-segment paths like /home/user, /srv/data, /opt/foo', () => {
+    // Use non-existent shallow paths so the predicate exercises its lexical
+    // segment-count fallback on EVERY host. Real two-segment paths (e.g.
+    // /var/tmp) resolve through host-specific symlinks — on macOS realpath
+    // expands /var/tmp → /private/var/tmp (3 segments), which is correct
+    // behavior but host-dependent, so it cannot be used as a fixed assertion.
     assert.equal(isMountRootTooBroad('/home/alice', '/root'), true);
-    assert.equal(isMountRootTooBroad('/var/tmp', '/root'), true);
-    assert.equal(isMountRootTooBroad('/opt/foo', '/root'), true);
+    assert.equal(isMountRootTooBroad('/srv/no-such-mount', '/root'), true);
+    assert.equal(isMountRootTooBroad('/opt/no-such-foo', '/root'), true);
   });
 
   test('refuses single-segment paths like /usr, /etc', () => {
@@ -45,13 +50,15 @@ describe('mount root bound', () => {
   });
 
   test('symlink that resolves to a shallow path is refused (realpath catches escape)', () => {
-    if (!fs.existsSync('/home')) return; // pragmatically skip in minimal containers
+    // Target /usr: a single-segment path that realpath()s to /usr on BOTH Linux
+    // and macOS (unlike /home, which macOS expands to /System/Volumes/Data/home).
+    if (!fs.existsSync('/usr')) return; // pragmatically skip in minimal containers
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mount-bound-test-'));
     const linkPath = path.join(tmpDir, 'shallow-link');
     try {
-      fs.symlinkSync('/home', linkPath);
+      fs.symlinkSync('/usr', linkPath);
       // linkPath itself has many segments (/tmp/.../shallow-link) but realpath
-      // resolves to /home (1 segment), which is shallower than 3. Refuse.
+      // resolves to /usr (1 segment), which is shallower than 3. Refuse.
       assert.equal(isMountRootTooBroad(linkPath, '/root'), true);
     } finally {
       try { fs.unlinkSync(linkPath); } catch (_) {}

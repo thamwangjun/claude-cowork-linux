@@ -127,7 +127,11 @@ describe('FileSystem allowlist-only access', () => {
   });
 
   it('readLocalFile succeeds for paths within allowed roots', async (t) => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sec-test-'));
+    // Create the fixture under the home dir (an allowed root) rather than
+    // os.tmpdir(): on macOS os.tmpdir() realpath()s to /private/var/folders/...
+    // which is outside the [home, /tmp] allowlist, so a tmpdir fixture is
+    // host-dependent. The home dir is an allowed root on every host.
+    const tmpDir = fs.mkdtempSync(path.join(os.homedir(), '.sec-test-'));
     t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
     const testFile = path.join(tmpDir, 'allowed.txt');
     fs.writeFileSync(testFile, 'allowed content', 'utf8');
