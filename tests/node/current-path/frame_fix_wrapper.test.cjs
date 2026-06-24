@@ -33,6 +33,28 @@ function loadFrameFixHelpers(overrides) {
     rewriteAliasedFilePath: overrides && overrides.rewriteAliasedFilePath
       ? overrides.rewriteAliasedFilePath
       : ((value) => value),
+    // IN-03: the wrapper now imports these IPC-arg helpers from asar_adapter.js
+    // instead of re-declaring them inline. Inject the same default behavior the
+    // adapter provides so the extracted helper block resolves them in the VM.
+    isElectronIpcEvent: overrides && overrides.isElectronIpcEvent
+      ? overrides.isElectronIpcEvent
+      : ((value) => !!(value && typeof value === 'object' &&
+        (value.sender || value.senderFrame || value.frameId || value.processId))),
+    splitIpcArgs: overrides && overrides.splitIpcArgs
+      ? overrides.splitIpcArgs
+      : ((args) => {
+        if (!Array.isArray(args) || args.length === 0) {
+          return { eventArg: null, payloadArgs: [] };
+        }
+        const looksLikeEvent = !!(args[0] && typeof args[0] === 'object' &&
+          (args[0].sender || args[0].senderFrame || args[0].frameId || args[0].processId));
+        return looksLikeEvent
+          ? { eventArg: args[0], payloadArgs: args.slice(1) }
+          : { eventArg: null, payloadArgs: args.slice() };
+      }),
+    joinIpcArgs: overrides && overrides.joinIpcArgs
+      ? overrides.joinIpcArgs
+      : ((eventArg, payloadArgs) => (eventArg ? [eventArg, ...(payloadArgs || [])] : (payloadArgs || []))),
     require: overrides && typeof overrides.require === 'function'
       ? overrides.require
       : (() => {

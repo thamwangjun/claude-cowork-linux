@@ -557,8 +557,11 @@ module.exports = {
   describeFileSystemRelinkIpcSurface,
   filterTranscriptMessages,
   getFileSystemRequestContext,
+  isElectronIpcEvent,
   isFileSystemPathRewriteChannel,
   isLocalSessionMutationChannel,
   isLocalSessionResultChannel,
+  joinIpcArgs,
   rewriteAliasedFilePath,
+  splitIpcArgs,
 };

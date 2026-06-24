@@ -82,6 +82,12 @@ const {
   DEFAULT_FILESYSTEM_PATH_ALIASES,
   isFileSystemPathRewriteChannel,
   rewriteAliasedFilePath,
+  // IN-03: reuse the adapter's IPC-arg helpers instead of re-declaring near-
+  // verbatim copies here, so the two never drift and any future hardening to
+  // the adapter's versions applies to the wrapper too.
+  isElectronIpcEvent,
+  splitIpcArgs,
+  joinIpcArgs,
 } = require('./cowork/asar_adapter.js');
 const { createDirs } = require('./cowork/dirs.js');
 const { createSessionOrchestrator } = require('./cowork/session_orchestrator.js');
@@ -273,40 +279,8 @@ function wrapAliasedFileSystemHandler(channel, handler, getAdapter) {
   }
 
   const normalizedChannel = typeof channel === 'string' ? channel.toLowerCase() : '';
-  function isPotentialIpcEvent(value) {
-    if (!value || typeof value !== 'object') {
-      return false;
-    }
-    return !!(
-      value.sender ||
-      value.senderFrame ||
-      value.frameId ||
-      value.processId
-    );
-  }
-
-  function splitHandlerArgs(args) {
-    if (!Array.isArray(args) || args.length === 0) {
-      return {
-        eventArg: null,
-        payloadArgs: [],
-      };
-    }
-    if (isPotentialIpcEvent(args[0])) {
-      return {
-        eventArg: args[0],
-        payloadArgs: args.slice(1),
-      };
-    }
-    return {
-      eventArg: null,
-      payloadArgs: args.slice(),
-    };
-  }
-
-  function joinHandlerArgs(eventArg, payloadArgs) {
-    return eventArg ? [eventArg, ...(payloadArgs || [])] : (payloadArgs || []);
-  }
+  // IN-03: isElectronIpcEvent / splitIpcArgs / joinIpcArgs are imported from
+  // asar_adapter.js (single source of truth) instead of re-declared here.
 
   function isSessionScopedFileSystemChannelName(value) {
     return value.endsWith('filesystem_$_readlocalfile') ||
@@ -330,7 +304,7 @@ function wrapAliasedFileSystemHandler(channel, handler, getAdapter) {
       return handler(...args);
     }
 
-    const { eventArg, payloadArgs } = splitHandlerArgs(args);
+    const { eventArg, payloadArgs } = splitIpcArgs(args);
     const hasExplicitSessionId = isSessionScopedFileSystemChannelName(normalizedChannel) &&
       typeof payloadArgs[0] === 'string' &&
       payloadArgs[0].startsWith('local_');
@@ -347,7 +321,7 @@ function wrapAliasedFileSystemHandler(channel, handler, getAdapter) {
     const nextPayloadArgs = hasExplicitSessionId
       ? [payloadArgs[0], rewrittenPath, ...rest]
       : [rewrittenPath, ...rest];
-    return handler(...joinHandlerArgs(eventArg, nextPayloadArgs));
+    return handler(...joinIpcArgs(eventArg, nextPayloadArgs));
   };
   wrappedHandler.__coworkAliasedFileSystemWrapped = true;
   return wrappedHandler;
