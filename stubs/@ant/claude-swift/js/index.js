@@ -61,6 +61,8 @@ const {
 const DIRS = global.__coworkDirs || createDirs();
 const CLAUDE_CONFIG_ROOT = DIRS.claudeConfigRoot;
 const LOCAL_AGENT_ROOT = DIRS.claudeLocalAgentRoot;
+// Read pre-spoof platform value set by frame-fix-wrapper.js before the process.platform getter
+const REAL_PLATFORM = global.__coworkRealPlatform || 'linux';
 
 
 const LOG_DIR = process.env.CLAUDE_LOG_DIR || DIRS.coworkLogsDir;
@@ -194,7 +196,7 @@ function resolveClaudeBinaryPath() {
     }
   }
 
-  // 2. On Linux, find the native Claude Code CLI binary
+  // 2. Find the native Claude Code CLI binary (env override applies to both platforms)
   if (process.env.CLAUDE_CODE_PATH) {
     const envPath = process.env.CLAUDE_CODE_PATH;
     if (fs.existsSync(envPath)) {
@@ -204,25 +206,44 @@ function resolveClaudeBinaryPath() {
   }
 
   const home = os.homedir();
-  const linuxCandidates = [
-    path.join(home, '.local/bin/claude'),
-    path.join(home, '.npm-global/bin/claude'),
-    '/usr/local/bin/claude',
-    '/usr/bin/claude',
-    // Linuxbrew
-    '/home/linuxbrew/.linuxbrew/bin/claude',
-    path.join(home, '.linuxbrew/bin/claude'),
-    // Version managers (mise, asdf)
-    path.join(home, '.local/share/mise/shims/claude'),
-    path.join(home, '.asdf/shims/claude'),
-  ];
-  for (const candidate of linuxCandidates) {
-    try {
-      if (fs.existsSync(candidate)) {
-        trace('Resolved Claude binary (Linux): ' + candidate);
-        return candidate;
-      }
-    } catch (_) { /* skip */ }
+
+  if (REAL_PLATFORM === 'darwin') {
+    const macCandidates = [
+      '/opt/homebrew/bin/claude',               // Apple Silicon Homebrew (primary)
+      '/usr/local/bin/claude',                  // Intel Homebrew
+      path.join(home, '.local/bin/claude'),
+      path.join(home, '.local/share/mise/shims/claude'),
+      path.join(home, '.asdf/shims/claude'),
+    ];
+    for (const candidate of macCandidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          trace('Resolved Claude binary (macOS): ' + candidate);
+          return candidate;
+        }
+      } catch (_) { /* skip */ }
+    }
+  } else {
+    const linuxCandidates = [
+      path.join(home, '.local/bin/claude'),
+      path.join(home, '.npm-global/bin/claude'),
+      '/usr/local/bin/claude',
+      '/usr/bin/claude',
+      // Linuxbrew
+      '/home/linuxbrew/.linuxbrew/bin/claude',
+      path.join(home, '.linuxbrew/bin/claude'),
+      // Version managers (mise, asdf)
+      path.join(home, '.local/share/mise/shims/claude'),
+      path.join(home, '.asdf/shims/claude'),
+    ];
+    for (const candidate of linuxCandidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          trace('Resolved Claude binary (Linux): ' + candidate);
+          return candidate;
+        }
+      } catch (_) { /* skip */ }
+    }
   }
 
   // Last resort: let PATH resolve it

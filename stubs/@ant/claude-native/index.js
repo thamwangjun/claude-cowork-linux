@@ -27,6 +27,8 @@ const { redactCredentials } = require('../../../cowork/credential_classifier.js'
 
 const LOG_PREFIX = '[claude-native-stub]';
 const DIRS = global.__coworkDirs || createDirs();
+// Read pre-spoof platform value set by frame-fix-wrapper.js before the process.platform getter
+const REAL_PLATFORM = global.__coworkRealPlatform || process.platform;
 
 function log(...args) {
   console.log(LOG_PREFIX, ...args);
@@ -131,7 +133,8 @@ class AuthRequest extends EventEmitter {
 
 
     const { execFile } = require('child_process');
-    execFile('xdg-open', [url], (err) => {
+    const opener = REAL_PLATFORM === 'darwin' ? 'open' : 'xdg-open';
+    execFile(opener, [url], (err) => {
       if (err) console.error('[claude-native] Failed to open browser:', err.message);
     });
 

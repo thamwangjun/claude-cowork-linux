@@ -145,10 +145,11 @@ if (process.env.CLAUDE_DEVTOOLS === '1') console.log('[Frame Fix] DevTools mode 
 
 // ── Bridge forwardEvent patch ──────────────────────────────────────────
 // The asar's sessions-bridge class has a forwardEvent method that drops
-// "result" and "stream_event" types. On macOS the VM's MITM proxy
-// forwards those to CCR instead. On Linux there's no proxy, so we patch
-// forwardEvent to stop dropping them — the bridge transport (already
-// connected) will POST them to CCR directly.
+// "result" and "stream_event" types. When NO_MITM_PROXY is true (i.e., no VM
+// proxy in path), we patch forwardEvent to stop dropping them — the bridge
+// transport (already connected) will POST them to CCR directly.
+// On macOS the original VM's MITM proxy would have forwarded those to CCR,
+// but our stub bypasses the VM entirely. Neither macOS nor Linux has a proxy.
 //
 // Detection: the bridge class extends EventEmitter and subscribes to
 // "remote_session_start" immediately after creation. We intercept that
@@ -166,7 +167,7 @@ if (process.env.CLAUDE_DEVTOOLS === '1') console.log('[Frame Fix] DevTools mode 
 
       this.forwardEvent = async function patchedForwardEvent(e) {
         // The original filter drops result/stream_event. We need those
-        // forwarded on Linux since there's no VM proxy to handle it.
+        // forwarded when NO_MITM_PROXY is true — no VM proxy handles it.
         const session = bridge.activeSessions && bridge.activeSessions.get(e.sessionId);
         const msg = e.message;
         const msgType = msg && msg.type;
@@ -532,6 +533,8 @@ try {
 const REAL_PLATFORM = process.platform;
 const REAL_ARCH = process.arch;
 const DIRS = createDirs();
+global.__coworkRealPlatform = REAL_PLATFORM;  // expose for stubs loaded after spoof
+const NO_MITM_PROXY = true;                   // neither macOS nor Linux has a VM MITM proxy
 
 // ── Global shortcut default ───────────────────────────────────────────
 // The asar defaults to Alt+Space on darwin, Ctrl+Alt+Space on Linux.
