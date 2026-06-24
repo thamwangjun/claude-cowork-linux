@@ -41,3 +41,4 @@ parity via options injection"). Until then, on macOS these 6 are expected red.
 **Not in scope for Plan 01-01** — this plan is a validation-first spike that only
 adds a devDependency and throwaway gate scripts; it does not touch dirs.js or the
 security allowlist.
+- **[01-04] Pre-existing un-staged modification to `index.js`** discovered in the working tree at plan 01-04 start (not caused by this plan; launch-macos.sh is the only file this plan touches). Left in place per SCOPE BOUNDARY. Owner: whoever modified it / a future plan should review whether it should be committed or reverted.
