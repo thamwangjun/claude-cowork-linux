@@ -228,6 +228,11 @@ function canonicalizeHostPath(hostPath) {
         current = path.dirname(current);
       }
     }
+    // Defensive tail (IN-02): for a well-formed absolute path the loop always
+    // reaches the filesystem root, where realpathSync('/') cannot throw, so this
+    // is effectively unreachable. It exists only to guarantee a return value if
+    // an exotic FS error makes even the root unresolvable — return the input
+    // unchanged rather than fall off the end as undefined.
     return hostPath;
   }
 }
