@@ -2,7 +2,10 @@
 #
 # Claude Desktop Cowork for macOS - Bundle-patching installer
 #
-# Usage: ./install-macos.sh [--force]
+# Usage: ./install-macos.sh [--force|--yes]
+#
+#   --force, --yes   Overwrite an existing ~/Applications/Claude.app without
+#                    the interactive confirmation prompt.
 #
 # This script turns the official /Applications/Claude.app into a patched,
 # signed, de-quarantined ~/Applications/Claude.app that runs Cowork with our
@@ -134,6 +137,17 @@ copy_bundle() {
     mkdir -p "$(dirname "$COPY_APP")"
     # Overwrite-safe: remove any prior copy first so ditto produces a clean tree.
     if [[ -d "$COPY_APP" ]]; then
+        # WR-02: guard the destructive overwrite behind a confirmation that
+        # --force/--yes bypasses. Previously --force was a dead variable and the
+        # rm -rf ran unconditionally, so the advertised flag had no effect.
+        if [[ $INSTALL_FORCE -ne 1 ]]; then
+            log_warn "An existing patched bundle is present at $COPY_APP"
+            read -r -p "Overwrite it? [y/N] " _reply
+            case "$_reply" in
+                [yY]|[yY][eE][sS]) ;;
+                *) die "Aborted by user (pass --force to overwrite without prompting)" ;;
+            esac
+        fi
         rm -rf "$COPY_APP"
     fi
     # Argument array via the bash command itself (no string interpolation of
