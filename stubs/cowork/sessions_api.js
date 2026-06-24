@@ -1,6 +1,13 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 
+// Capture the REAL platform at module load (PLAT-04). frame-fix-wrapper spoofs
+// process.platform to 'darwin' once its getter installs; this module is loaded
+// after that, so branching on live process.platform inside readAuthToken* would
+// ALWAYS see 'darwin' — even on Linux — and break the FD read. Read the captured
+// value instead. The `platform` arg below is injectable purely for test parity.
+const REAL_PLATFORM = process.platform;
+
 // ============================================================================
 // API CONSTANTS
 // ============================================================================
@@ -148,12 +155,21 @@ function defaultRequestSync(request) {
 //   - Validate tokens for CRLF injection attempts
 //   - Build proper auth headers (Cookie vs Bearer) based on token type
 
-function readAuthTokenFromFileDescriptor(authFileDescriptor, readTextFileSync) {
+function readAuthTokenFromFileDescriptor(authFileDescriptor, readTextFileSync, platform) {
   // Securely read auth token from file descriptor (FD 3-9).
   // File descriptors are safer than environment variables because they:
   //   1. Don't appear in process listings
   //   2. Can't be inherited by child processes accidentally
   //   3. Are cleaned up automatically on process exit
+  //
+  // PLAT-04: /proc/self/fd is a Linux-only procfs interface; it does not exist
+  // on macOS and would ENOENT. Guard on the CAPTURED REAL_PLATFORM (not live
+  // process.platform, which frame-fix spoofs to 'darwin' — see module top).
+  // `platform` is injectable for test parity; it defaults to REAL_PLATFORM.
+  const effectivePlatform = platform || REAL_PLATFORM;
+  if (effectivePlatform !== 'linux') {
+    return null;
+  }
   const normalizedFd = Number(authFileDescriptor);
   if (!Number.isInteger(normalizedFd) || normalizedFd < 3 || normalizedFd > 9) {
     return null;
@@ -249,6 +265,7 @@ class SessionsApi {
       organizationUuid = null,
       requestSync = null,
       readTextFileSync = null,
+      platform = null,
       trace = () => {},
     } = options || {};
 
@@ -260,6 +277,9 @@ class SessionsApi {
       : null;
     this._requestSync = typeof requestSync === 'function' ? requestSync : defaultRequestSync;
     this._readTextFileSync = typeof readTextFileSync === 'function' ? readTextFileSync : fs.readFileSync;
+    // Injectable for test parity; defaults to the captured REAL_PLATFORM so the
+    // FD read is gated to Linux at runtime (PLAT-04).
+    this._platform = typeof platform === 'string' && platform ? platform : REAL_PLATFORM;
     this._trace = trace;
   }
 
@@ -272,7 +292,7 @@ class SessionsApi {
     }
 
     try {
-      const fileDescriptorToken = readAuthTokenFromFileDescriptor(this._authFileDescriptor, this._readTextFileSync);
+      const fileDescriptorToken = readAuthTokenFromFileDescriptor(this._authFileDescriptor, this._readTextFileSync, this._platform);
       if (fileDescriptorToken) {
         this._authToken = fileDescriptorToken;
         return fileDescriptorToken;

@@ -102,6 +102,9 @@ test('ensureSession reads desktop auth from the inherited file descriptor and fa
   const sessionsApi = createSessionsApi({
     authFileDescriptor: '9',
     organizationUuid: 'org-uuid',
+    // The FD read is gated to Linux (PLAT-04); inject platform so this exercises
+    // the Linux path regardless of the host the suite runs on.
+    platform: 'linux',
     readTextFileSync: (targetPath, encoding) => {
       readPaths.push({ targetPath, encoding });
       return 'fd-token\n';
@@ -263,6 +266,29 @@ test('readAuthTokenFromFileDescriptor rejects fd > 9', () => {
 test('readAuthTokenFromFileDescriptor rejects fd < 3', () => {
   assert.strictEqual(readAuthTokenFromFileDescriptor(0), null);
   assert.strictEqual(readAuthTokenFromFileDescriptor(2), null);
+});
+
+test('readAuthTokenFromFileDescriptor returns null without touching /proc on darwin (PLAT-04)', () => {
+  let readCalled = false;
+  const spyRead = (targetPath) => {
+    readCalled = true;
+    throw new Error('must not read ' + targetPath + ' on darwin');
+  };
+  // Valid FD (9) but non-linux platform → must early-return null BEFORE the
+  // /proc/self/fd read, so the injected reader is never invoked.
+  assert.strictEqual(readAuthTokenFromFileDescriptor(9, spyRead, 'darwin'), null);
+  assert.strictEqual(readCalled, false);
+});
+
+test('readAuthTokenFromFileDescriptor still performs the FD read on linux', () => {
+  const seenPaths = [];
+  const spyRead = (targetPath) => {
+    seenPaths.push(targetPath);
+    return 'fd-token\n';
+  };
+  const token = readAuthTokenFromFileDescriptor(9, spyRead, 'linux');
+  assert.strictEqual(token, 'fd-token');
+  assert.deepEqual(seenPaths, ['/proc/self/fd/9']);
 });
 
 test('combined beta header contains both beta flags', () => {

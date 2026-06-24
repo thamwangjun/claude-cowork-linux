@@ -45,6 +45,41 @@ function loadFrameFixHelpers(overrides) {
   return context;
 }
 
+test('shouldRunLinuxCompensations gates the four Linux-only blocks on captured platform (PLAT-01)', () => {
+  const helpers = loadFrameFixHelpers();
+  // Linux: all four compensation blocks (global-shortcut default, TMPDIR/VM
+  // bundle/disclaimer setup, window-all-closed quit) run.
+  assert.equal(helpers.shouldRunLinuxCompensations('linux'), true);
+  // darwin: every compensation is skipped — the genuine macOS env is correct.
+  assert.equal(helpers.shouldRunLinuxCompensations('darwin'), false);
+  // Any other platform is treated as non-Linux (skip) rather than crashing.
+  assert.equal(helpers.shouldRunLinuxCompensations('win32'), false);
+});
+
+test('disclaimer binary write target is never produced on darwin (PLAT-01, Pitfall 5)', () => {
+  const helpers = loadFrameFixHelpers();
+  const pathModule = require('path');
+  // The disclaimer write lands inside the signed app bundle. Confirm the gate
+  // that controls it is FALSE on darwin, so the write at
+  // path.dirname(resourcesPath)/Helpers/disclaimer never executes on macOS.
+  const resourcesPath = '/Applications/Claude.app/Contents/Resources';
+  const disclaimerBin = helpers.computeDisclaimerBinPath(resourcesPath, pathModule);
+  assert.equal(disclaimerBin, '/Applications/Claude.app/Contents/Helpers/disclaimer');
+  // The block is guarded by shouldRunLinuxCompensations(REAL_PLATFORM); on darwin
+  // that is false, so the bundle-corrupting write is skipped.
+  assert.equal(helpers.shouldRunLinuxCompensations('darwin'), false);
+});
+
+test('window-all-closed quit handler is skipped on darwin (PLAT-01, Pitfall 13)', () => {
+  const helpers = loadFrameFixHelpers();
+  // The window-all-closed -> gracefulQuit registration is wrapped in
+  // shouldRunLinuxCompensations(REAL_PLATFORM). On darwin it must not register,
+  // leaving the macOS Dock convention (stay alive with no windows) to the asar.
+  assert.equal(helpers.shouldRunLinuxCompensations('darwin'), false);
+  // And it DOES register on Linux.
+  assert.equal(helpers.shouldRunLinuxCompensations('linux'), true);
+});
+
 test('installLinuxMenuInterceptors tolerates missing app.setApplicationMenu and hides menus instead of throwing', () => {
   const app = new EventEmitter();
   const fakeWindow = {

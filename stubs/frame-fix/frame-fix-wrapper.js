@@ -378,6 +378,27 @@ function registerElectronAppListener(electronModule, eventName, listener, descri
   }
 }
 
+// PLAT-01: single source of truth for the four Linux-compensation gates below
+// (global-shortcut default, TMPDIR/VM-bundle/disclaimer setup, window-all-closed
+// quit). Each block calls this with the CAPTURED REAL_PLATFORM so it runs ONLY
+// on Linux; on real macOS every compensation is skipped because the genuine
+// macOS environment is already correct. `platform` is a parameter (not a live
+// process.platform read) so the test suite can drive both branches and assert
+// the macOS-skip behavior without a real Mac.
+function shouldRunLinuxCompensations(platform) {
+  return platform === 'linux';
+}
+
+// PLAT-01 / Pitfall 5: the disclaimer interceptor writes a passthrough binary
+// INTO the signed app bundle (path.dirname(resourcesPath)/Helpers/disclaimer),
+// overwriting the real macOS binary and invalidating the codesign signature.
+// This helper exposes the computed destination so a test can assert it is never
+// written on darwin (the guard above is what prevents the write at runtime).
+function computeDisclaimerBinPath(resourcesPath, pathModule) {
+  const p = pathModule || require('path');
+  return p.join(p.dirname(resourcesPath), 'Helpers', 'disclaimer');
+}
+
 function hideLinuxMenuBars(electronModule) {
   if (REAL_PLATFORM !== 'linux') {
     return;
@@ -533,15 +554,20 @@ const DIRS = createDirs();
 // The asar defaults to Alt+Space on darwin, Ctrl+Alt+Space on Linux.
 // Since we spoof darwin, it picks Alt+Space which conflicts with most
 // Linux WM launchers. Set the Linux default if the user hasn't chosen one.
-try {
-  const configPath = path.join(DIRS.claudeConfigRoot, 'config.json');
-  const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-  if (!cfg.globalShortcut) {
-    cfg.globalShortcut = 'Ctrl+Alt+Space';
-    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2) + '\n');
-    console.log('[Frame Fix] Set default global shortcut to Ctrl+Alt+Space');
-  }
-} catch (_) {}
+// PLAT-01: Linux-compensation only — on real macOS the asar's own Alt+Space
+// default is correct, so we must NOT rewrite the user's config.json. Guarded
+// on the captured REAL_PLATFORM (line ~528), replicating the line-1226 idiom.
+if (shouldRunLinuxCompensations(REAL_PLATFORM)) {
+  try {
+    const configPath = path.join(DIRS.claudeConfigRoot, 'config.json');
+    const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (!cfg.globalShortcut) {
+      cfg.globalShortcut = 'Ctrl+Alt+Space';
+      fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2) + '\n');
+      console.log('[Frame Fix] Set default global shortcut to Ctrl+Alt+Space');
+    }
+  } catch (_) {}
+}
 
 const vmBundleDir = DIRS.claudeVmBundlesDir;
 const vmTmpDir = path.join(vmBundleDir, 'tmp');
@@ -563,6 +589,18 @@ global.__coworkDirs = DIRS;
 localSessionStore.installMetadataPersistenceGuard();
 global.__coworkIpcTap = ipcTap;
 
+// PLAT-01: the entire TMPDIR/os.tmpdir patch + VM-bundle-marker fabrication +
+// disclaimer-binary interceptor below are Linux-only compensations for the
+// macOS VM path the spoofed asar takes. On real macOS NONE of this must run:
+//   - TMPDIR rewrite: the macOS EXDEV cross-fs rename problem does not exist;
+//   - VM-bundle markers (A6 DECISION — folded into this Linux guard): macOS has
+//     the REAL claudevm.bundle, so fabricating placeholder markers would corrupt
+//     it; the markers are purely a Linux "skip the VM download" artifact;
+//   - disclaimer write (Pitfall 5): computes a path INSIDE the signed app bundle
+//     (path.dirname(process.resourcesPath)/Helpers) and overwrites the real
+//     binary — invalidating the codesign signature and breaking launch on macOS.
+// Guard on the captured REAL_PLATFORM, replicating the line-1226 idiom.
+if (shouldRunLinuxCompensations(REAL_PLATFORM)) {
 try {
   // Create temp dir on same filesystem as target
   fs.mkdirSync(vmTmpDir, { recursive: true, mode: 0o700 });
@@ -662,6 +700,7 @@ try {
 } catch (e) {
   console.error('[TMPDIR] Setup failed:', e.message);
 }
+} // end if (shouldRunLinuxCompensations) — PLAT-01
 
 // ============================================================
 // 0b. PATCH fs.rename TO HANDLE EXDEV ERRORS
@@ -913,10 +952,17 @@ function gracefulQuit(reason) {
 }
 
 // window-all-closed: registered early so it fires before the asar's
-// handler (which short-circuits on "darwin" and never quits)
-registerElectronAppListener(null, 'window-all-closed', () => {
-  gracefulQuit('All windows closed');
-}, 'window-all-closed');
+// handler (which short-circuits on "darwin" and never quits).
+// PLAT-01 / Pitfall 13: this quit-on-close handler is a Linux compensation for
+// the spoofed-darwin asar that never quits. On REAL macOS the Dock convention
+// (app stays running with no windows) is correct and the asar already honors
+// it, so we must NOT register our own quit handler. Guarded on the captured
+// REAL_PLATFORM, replicating the line-1226 idiom.
+if (shouldRunLinuxCompensations(REAL_PLATFORM)) {
+  registerElectronAppListener(null, 'window-all-closed', () => {
+    gracefulQuit('All windows closed');
+  }, 'window-all-closed');
+}
 
 for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) {
   process.on(sig, () => gracefulQuit(`Received ${sig}`));
