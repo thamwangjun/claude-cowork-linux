@@ -10,10 +10,10 @@ Requirements for the macOS native port. All map to roadmap phases.
 ### Install Infrastructure
 
 - [x] **INST-01**: Developer can run `install-macos.sh` to disable `EnableEmbeddedAsarIntegrityValidation` and `OnlyLoadAppFromAsar` fuses in the Claude.app Framework binary
-- [ ] **INST-02**: `install-macos.sh` repacks `app.asar` with macOS-specific patches (entry-point redirect and stub replacement only; titlebar and resource-path patches skipped)
-- [ ] **INST-03**: `install-macos.sh` updates `ElectronAsarIntegrity` hash in `Info.plist` after asar repack
-- [ ] **INST-04**: `install-macos.sh` ad-hoc re-signs `Claude.app` bundle via `codesign --force --deep --sign -`
-- [ ] **INST-05**: `install-macos.sh` removes `com.apple.quarantine` extended attribute from `Claude.app` after signing
+- [x] **INST-02**: `install-macos.sh` repacks `app.asar` with macOS-specific patches (entry-point redirect and stub replacement only; titlebar and resource-path patches skipped)
+- [x] **INST-03**: `install-macos.sh` updates `ElectronAsarIntegrity` hash in `Info.plist` after asar repack
+- [x] **INST-04**: `install-macos.sh` ad-hoc re-signs `Claude.app` bundle via `codesign --force --deep --sign -`
+- [x] **INST-05**: `install-macos.sh` removes `com.apple.quarantine` extended attribute from `Claude.app` after signing
 - [ ] **INST-06**: `launch-macos.sh` launches Claude Desktop on macOS without `--password-store`, Wayland, or Ozone flags
 
 ### Path & Storage
@@ -70,10 +70,10 @@ Deferred. Tracked but not in current roadmap.
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | INST-01 | Phase 1 | Complete |
-| INST-02 | Phase 1 | Pending |
-| INST-03 | Phase 1 | Pending |
-| INST-04 | Phase 1 | Pending |
-| INST-05 | Phase 1 | Pending |
+| INST-02 | Phase 1 | Complete |
+| INST-03 | Phase 1 | Complete |
+| INST-04 | Phase 1 | Complete |
+| INST-05 | Phase 1 | Complete |
 | INST-06 | Phase 1 | Pending |
 | PATH-01 | Phase 1 | Complete |
 | PATH-02 | Phase 1 | Complete |

@@ -42,7 +42,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-  - [ ] 01-03-PLAN.md — install-macos.sh end-to-end bundle-patching pipeline (copy → fuses → 2 patches → repack → hash → re-sign → de-quarantine)
+  - [x] 01-03-PLAN.md — install-macos.sh end-to-end bundle-patching pipeline (copy → fuses → 2 patches → repack → hash → re-sign → de-quarantine)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -85,6 +85,6 @@ Phases execute in numeric order: 1 → 2 → 3
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Install & Foundation | 2/4 | In Progress|  |
+| 1. Install & Foundation | 3/4 | In Progress|  |
 | 2. First Message | 0/TBD | Not started | - |
 | 3. Parity | 0/TBD | Not started | - |

@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Phase 1 context gathered
-last_updated: "2026-06-24T08:02:55.148Z"
-last_activity: 2026-06-24 -- Phase 01 execution started
+stopped_at: Completed 01-03-PLAN.md
+last_updated: "2026-06-24T08:10:00.000Z"
+last_activity: 2026-06-24 -- Completed plan 01-03 (install-macos.sh pipeline)
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 4
-  completed_plans: 2
-  percent: 0
+  completed_plans: 3
+  percent: 25
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-04-15)
 ## Current Position
 
 Phase: 01 (install-foundation) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
-Last activity: 2026-06-24 -- Phase 01 execution started
+Last activity: 2026-06-24 -- Completed plan 01-03 (install-macos.sh pipeline)
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██░░░░░░░░] 25%
 
 ## Performance Metrics
 
@@ -54,6 +54,7 @@ Progress: [░░░░░░░░░░] 0%
 *Updated after each plan completion*
 | Phase 01 P01 | 2min | 4 tasks | 5 files |
 | Phase 01 P02 | 17min | 3 tasks | 11 files |
+| Phase 01 P03 | 4min | 3 tasks | 1 file |
 
 ## Accumulated Context
 
@@ -70,6 +71,9 @@ Recent decisions affecting current work:
 - [Phase ?]: 01-02: macOS dirs.js darwin branch routes claudeConfigRoot to ~/Library/Application Support/Claude; PATH-03 literal local-agent-mode-sessions shared with Linux
 - [Phase ?]: 01-02: A6 — VM-bundle markers folded into the frame-fix Linux guard (macOS has the real claudevm.bundle); asar alias list emptied explicitly on darwin (Pitfall 11)
 - [Phase ?]: 01-02: all darwin branches driven by injectable platform (never spoofed live process.platform); full current-path suite exits 0 on both darwin and linux (469 tests)
+- [Phase ?]: 01-03: install-macos.sh implements INST-01..05 (ditto-copy -> flipFuses -> extract -> bake stubs -> 2-of-4 patch -> repack -> Info.plist hash -> ad-hoc re-sign -> de-quarantine); official /Applications bundle never written (D-01)
+- [Phase ?]: 01-03: exactly 2 patch categories on macOS (entry-point + stubs); titlebar + resource-path SKIPPED (INST-02); enable-cowork.py kept live; fuse target Contents/MacOS/Claude
+- [Phase ?]: 01-03: repack+seal wired as one unit so hash->re-sign->de-quarantine always follows an asar change (Pitfall 2); identifier preservation asserted (Pitfall 12)
 
 ### Pending Todos
 
@@ -83,6 +87,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-06-24T08:02:36.490Z
-Stopped at: Phase 1 context gathered
-Resume file: .planning/phases/01-install-foundation/01-CONTEXT.md
+Last session: 2026-06-24T08:10:00.000Z
+Stopped at: Completed 01-03-PLAN.md
+Resume file: None
