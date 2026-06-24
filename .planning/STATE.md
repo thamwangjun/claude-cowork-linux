@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-stopped_at: Completed 01-03-PLAN.md
-last_updated: "2026-06-24T08:10:00.000Z"
+status: verifying
+stopped_at: context exhaustion at 75% (2026-06-24)
+last_updated: "2026-06-24T08:29:17.008Z"
 last_activity: 2026-06-24 -- Completed plan 01-03 (install-macos.sh pipeline)
 progress:
   total_phases: 3
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 4
-  completed_plans: 3
-  percent: 25
+  completed_plans: 4
+  percent: 33
 ---
 
 # Project State
@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-04-15)
 
 Phase: 01 (install-foundation) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-06-24 -- Completed plan 01-03 (install-macos.sh pipeline)
 
 Progress: [██░░░░░░░░] 25%
@@ -55,6 +55,7 @@ Progress: [██░░░░░░░░] 25%
 | Phase 01 P01 | 2min | 4 tasks | 5 files |
 | Phase 01 P02 | 17min | 3 tasks | 11 files |
 | Phase 01 P03 | 4min | 3 tasks | 1 file |
+| Phase 01 P04 | 25min | 2 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -74,6 +75,7 @@ Recent decisions affecting current work:
 - [Phase ?]: 01-03: install-macos.sh implements INST-01..05 (ditto-copy -> flipFuses -> extract -> bake stubs -> 2-of-4 patch -> repack -> Info.plist hash -> ad-hoc re-sign -> de-quarantine); official /Applications bundle never written (D-01)
 - [Phase ?]: 01-03: exactly 2 patch categories on macOS (entry-point + stubs); titlebar + resource-path SKIPPED (INST-02); enable-cowork.py kept live; fuse target Contents/MacOS/Claude
 - [Phase ?]: 01-03: repack+seal wired as one unit so hash->re-sign->de-quarantine always follows an asar change (Pitfall 2); identifier preservation asserted (Pitfall 12)
+- [Phase ?]: 01-04: launch acceptance ACCEPT — all 6 Phase 1 criteria confirmed live on macOS; phase-completing gate is GO
 
 ### Pending Todos
 
@@ -87,6 +89,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-06-24T08:10:00.000Z
-Stopped at: Completed 01-03-PLAN.md
+Last session: 2026-06-24T08:29:06.513Z
+Stopped at: context exhaustion at 75% (2026-06-24)
 Resume file: None

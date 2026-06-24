@@ -14,7 +14,7 @@ Requirements for the macOS native port. All map to roadmap phases.
 - [x] **INST-03**: `install-macos.sh` updates `ElectronAsarIntegrity` hash in `Info.plist` after asar repack
 - [x] **INST-04**: `install-macos.sh` ad-hoc re-signs `Claude.app` bundle via `codesign --force --deep --sign -`
 - [x] **INST-05**: `install-macos.sh` removes `com.apple.quarantine` extended attribute from `Claude.app` after signing
-- [ ] **INST-06**: `launch-macos.sh` launches Claude Desktop on macOS without `--password-store`, Wayland, or Ozone flags
+- [x] **INST-06**: `launch-macos.sh` launches Claude Desktop on macOS without `--password-store`, Wayland, or Ozone flags
 
 ### Path & Storage
 
@@ -74,7 +74,7 @@ Deferred. Tracked but not in current roadmap.
 | INST-03 | Phase 1 | Complete |
 | INST-04 | Phase 1 | Complete |
 | INST-05 | Phase 1 | Complete |
-| INST-06 | Phase 1 | Pending |
+| INST-06 | Phase 1 | Complete |
 | PATH-01 | Phase 1 | Complete |
 | PATH-02 | Phase 1 | Complete |
 | PATH-03 | Phase 1 | Complete |
