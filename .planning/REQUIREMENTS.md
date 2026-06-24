@@ -9,7 +9,7 @@ Requirements for the macOS native port. All map to roadmap phases.
 
 ### Install Infrastructure
 
-- [ ] **INST-01**: Developer can run `install-macos.sh` to disable `EnableEmbeddedAsarIntegrityValidation` and `OnlyLoadAppFromAsar` fuses in the Claude.app Framework binary
+- [x] **INST-01**: Developer can run `install-macos.sh` to disable `EnableEmbeddedAsarIntegrityValidation` and `OnlyLoadAppFromAsar` fuses in the Claude.app Framework binary
 - [ ] **INST-02**: `install-macos.sh` repacks `app.asar` with macOS-specific patches (entry-point redirect and stub replacement only; titlebar and resource-path patches skipped)
 - [ ] **INST-03**: `install-macos.sh` updates `ElectronAsarIntegrity` hash in `Info.plist` after asar repack
 - [ ] **INST-04**: `install-macos.sh` ad-hoc re-signs `Claude.app` bundle via `codesign --force --deep --sign -`
@@ -20,7 +20,7 @@ Requirements for the macOS native port. All map to roadmap phases.
 
 - [ ] **PATH-01**: `dirs.js` returns `~/Library/Application Support/Claude` as config root when `process.platform === 'darwin'`
 - [ ] **PATH-02**: `asar_adapter.js` disables `DEFAULT_FILESYSTEM_PATH_ALIASES` when `REAL_PLATFORM === 'darwin'` (current aliases translate correct macOS paths to non-existent XDG paths)
-- [ ] **PATH-03**: Correct macOS session directory name is empirically verified (whether macOS uses `local-agent-mode-sessions` or `claude-code-sessions`) and used in `dirs.js`
+- [x] **PATH-03**: Correct macOS session directory name is empirically verified (whether macOS uses `local-agent-mode-sessions` or `claude-code-sessions`) and used in `dirs.js`
 
 ### Process & Auth
 
@@ -69,7 +69,7 @@ Deferred. Tracked but not in current roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| INST-01 | Phase 1 | Pending |
+| INST-01 | Phase 1 | Complete |
 | INST-02 | Phase 1 | Pending |
 | INST-03 | Phase 1 | Pending |
 | INST-04 | Phase 1 | Pending |
@@ -77,7 +77,7 @@ Deferred. Tracked but not in current roadmap.
 | INST-06 | Phase 1 | Pending |
 | PATH-01 | Phase 1 | Pending |
 | PATH-02 | Phase 1 | Pending |
-| PATH-03 | Phase 1 | Pending |
+| PATH-03 | Phase 1 | Complete |
 | PROC-01 | Phase 2 | Pending |
 | PROC-02 | Phase 2 | Pending |
 | PROC-03 | Phase 2 | Pending |
@@ -91,6 +91,7 @@ Deferred. Tracked but not in current roadmap.
 | FEAT-04 | Phase 3 | Pending |
 
 **Coverage:**
+
 - v1 requirements: 20 total
 - Mapped to phases: 20/20 ✓
 - Unmapped: 0
