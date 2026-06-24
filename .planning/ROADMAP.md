@@ -28,7 +28,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. No crash or ENOENT error occurs on launch from Linux-only code paths (disclaimer binary creation, `/proc/self/fd` access, Wayland flags)
   4. Session storage directory is created under `~/Library/Application Support/Claude/` (not under XDG paths)
   5. The asar path aliases that translate macOS paths to XDG paths are inactive on darwin
-**Plans**: TBD
+**Plans**: 4 plans
+  - [ ] 01-01-PLAN.md — Empirical-unknowns gate: prove fuse-flip+repack+re-sign launches; resolve PATH-03 / OAuth / enable-cowork findings (D-06/D-07)
+  - [ ] 01-02-PLAN.md — macOS platform branches in the five stub seams (dirs.js, asar_adapter.js, sessions_api.js, frame-fix-wrapper.js + tests)
+  - [ ] 01-03-PLAN.md — install-macos.sh end-to-end bundle-patching pipeline (copy → fuses → 2 patches → repack → hash → re-sign → de-quarantine)
+  - [ ] 01-04-PLAN.md — launch-macos.sh flag-free launcher + D-08 drift warning + launch acceptance
 
 ### Phase 2: First Message
 **Goal**: A Cowork session on macOS successfully spawns the Claude Code CLI, passes authentication, and returns a visible response in the UI
@@ -61,6 +65,6 @@ Phases execute in numeric order: 1 → 2 → 3
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Install & Foundation | 0/TBD | Not started | - |
+| 1. Install & Foundation | 0/4 | Not started | - |
 | 2. First Message | 0/TBD | Not started | - |
 | 3. Parity | 0/TBD | Not started | - |
