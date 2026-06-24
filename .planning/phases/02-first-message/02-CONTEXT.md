@@ -50,7 +50,7 @@ Phase 1 empirical findings have de-risked PROC-02 (`CLAUDE_CODE_OAUTH_TOKEN` con
 
 ### Phase Structure
 
-- **D-09:** One plan: `02-01-PLAN.md`. All three code changes (binary candidates, URL opener, `NO_MITM_PROXY` constant) made atomically, then a live first-message empirical gate as acceptance criterion.
+- **D-09** [informational]: One plan: `02-01-PLAN.md`. All three code changes (binary candidates, URL opener, `NO_MITM_PROXY` constant) made atomically, then a live first-message empirical gate as acceptance criterion.
 
 - **D-10:** Live empirical gate required (matches Phase 1 validation-first discipline). The plan does not close until the developer has confirmed: CLI binary resolved in trace log, message sent from UI, visible response returned, no 401 in logs. This simultaneously validates PROC-02 and PROC-03 in a live session.
 
