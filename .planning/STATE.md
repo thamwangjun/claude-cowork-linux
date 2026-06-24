@@ -4,13 +4,13 @@ milestone: v1.0
 milestone_name: milestone
 status: executing
 stopped_at: Phase 1 context gathered
-last_updated: "2026-06-24T07:47:25.635Z"
+last_updated: "2026-06-24T08:02:55.148Z"
 last_activity: 2026-06-24 -- Phase 01 execution started
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 4
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-04-15)
 ## Current Position
 
 Phase: 01 (install-foundation) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-06-24 -- Phase 01 execution started
 
@@ -53,6 +53,7 @@ Progress: [░░░░░░░░░░] 0%
 
 *Updated after each plan completion*
 | Phase 01 P01 | 2min | 4 tasks | 5 files |
+| Phase 01 P02 | 17min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -66,6 +67,9 @@ Recent decisions affecting current work:
 - Init: CLI assumed pre-authenticated on macOS via symlinked credential store
 - [Phase ?]: 01-01: D-06.1 GO — macOS bundle-patching launches under hardened runtime; D-07 fallback not needed
 - [Phase ?]: 01-01: macOS session-dir literal = local-agent-mode-sessions; CLAUDE_CODE_OAUTH_TOKEN PRESENT in macOS vm.spawn() env (Phase 2 auth de-risked)
+- [Phase ?]: 01-02: macOS dirs.js darwin branch routes claudeConfigRoot to ~/Library/Application Support/Claude; PATH-03 literal local-agent-mode-sessions shared with Linux
+- [Phase ?]: 01-02: A6 — VM-bundle markers folded into the frame-fix Linux guard (macOS has the real claudevm.bundle); asar alias list emptied explicitly on darwin (Pitfall 11)
+- [Phase ?]: 01-02: all darwin branches driven by injectable platform (never spoofed live process.platform); full current-path suite exits 0 on both darwin and linux (469 tests)
 
 ### Pending Todos
 
@@ -79,6 +83,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-06-24T07:47:07.805Z
+Last session: 2026-06-24T08:02:36.490Z
 Stopped at: Phase 1 context gathered
 Resume file: .planning/phases/01-install-foundation/01-CONTEXT.md

@@ -18,8 +18,8 @@ Requirements for the macOS native port. All map to roadmap phases.
 
 ### Path & Storage
 
-- [ ] **PATH-01**: `dirs.js` returns `~/Library/Application Support/Claude` as config root when `process.platform === 'darwin'`
-- [ ] **PATH-02**: `asar_adapter.js` disables `DEFAULT_FILESYSTEM_PATH_ALIASES` when `REAL_PLATFORM === 'darwin'` (current aliases translate correct macOS paths to non-existent XDG paths)
+- [x] **PATH-01**: `dirs.js` returns `~/Library/Application Support/Claude` as config root when `process.platform === 'darwin'`
+- [x] **PATH-02**: `asar_adapter.js` disables `DEFAULT_FILESYSTEM_PATH_ALIASES` when `REAL_PLATFORM === 'darwin'` (current aliases translate correct macOS paths to non-existent XDG paths)
 - [x] **PATH-03**: Correct macOS session directory name is empirically verified (whether macOS uses `local-agent-mode-sessions` or `claude-code-sessions`) and used in `dirs.js`
 
 ### Process & Auth
@@ -30,10 +30,10 @@ Requirements for the macOS native port. All map to roadmap phases.
 
 ### Platform Compatibility
 
-- [ ] **PLAT-01**: `frame-fix-wrapper.js` guards TMPDIR fix, disclaimer binary creation, graceful-quit-on-close, and global shortcut default behind `REAL_PLATFORM === 'linux'`
+- [x] **PLAT-01**: `frame-fix-wrapper.js` guards TMPDIR fix, disclaimer binary creation, graceful-quit-on-close, and global shortcut default behind `REAL_PLATFORM === 'linux'`
 - [ ] **PLAT-02**: `frame-fix-wrapper.js` bridge `forwardEvent` platform check replaced with semantic `NO_MITM_PROXY` flag so CLI responses are not silently dropped on macOS
 - [ ] **PLAT-03**: `claude-native/index.js` uses `open` on darwin instead of `xdg-open` for auth URL opening and file reveal
-- [ ] **PLAT-04**: `sessions_api.js` `/proc/self/fd` usage guarded behind Linux platform check to avoid ENOENT crashes on macOS
+- [x] **PLAT-04**: `sessions_api.js` `/proc/self/fd` usage guarded behind Linux platform check to avoid ENOENT crashes on macOS
 
 ### Feature Parity
 
@@ -75,16 +75,16 @@ Deferred. Tracked but not in current roadmap.
 | INST-04 | Phase 1 | Pending |
 | INST-05 | Phase 1 | Pending |
 | INST-06 | Phase 1 | Pending |
-| PATH-01 | Phase 1 | Pending |
-| PATH-02 | Phase 1 | Pending |
+| PATH-01 | Phase 1 | Complete |
+| PATH-02 | Phase 1 | Complete |
 | PATH-03 | Phase 1 | Complete |
 | PROC-01 | Phase 2 | Pending |
 | PROC-02 | Phase 2 | Pending |
 | PROC-03 | Phase 2 | Pending |
-| PLAT-01 | Phase 1 | Pending |
+| PLAT-01 | Phase 1 | Complete |
 | PLAT-02 | Phase 2 | Pending |
 | PLAT-03 | Phase 2 | Pending |
-| PLAT-04 | Phase 1 | Pending |
+| PLAT-04 | Phase 1 | Complete |
 | FEAT-01 | Phase 3 | Pending |
 | FEAT-02 | Phase 3 | Pending |
 | FEAT-03 | Phase 3 | Pending |
