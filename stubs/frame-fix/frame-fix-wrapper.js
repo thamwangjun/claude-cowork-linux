@@ -1,4 +1,13 @@
-{
+// PLAT-01 / Pitfall 5: capture the REAL platform BEFORE any frame-fix spoofing
+// of process.platform, then gate this resourcesPath rewrite on Linux only. On
+// macOS process.resourcesPath resolves natively inside the signed .app (INST-02
+// SKIPS the resource-path patch), so rewriting it to a Linux XDG dir here would
+// point every downstream consumer (locale en-US.json, icons, the disclaimer
+// block) at a non-existent ~/.config/Claude/cowork-resources path. This mirrors
+// the line-603 shouldRunLinuxCompensations(REAL_PLATFORM) guard, but uses a
+// local read because the canonical REAL_PLATFORM const is declared later and is
+// in its temporal dead zone at module-load time.
+if (process.platform === 'linux') {
   const _fs = require('fs');
   const _path = require('path');
   const _existing = _path.join(_path.dirname(process.resourcesPath || ''), 'Helpers', 'disclaimer');
