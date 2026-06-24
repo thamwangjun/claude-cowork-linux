@@ -282,8 +282,14 @@ apply_patches() {
         # macOS sed needs an explicit backup suffix arg with -i; use '' for none.
         sed -i '' 's|"main":.*"\.vite/build/index\.pre\.js"|"main": "frame-fix-entry.js"|' "$pkg_json"
     else
-        log_info "  entry-point: already redirected or pattern absent — leaving as-is"
+        log_info "  entry-point: index.pre.js pattern absent — assuming already redirected"
     fi
+    # IN-04: verify the post-condition rather than treating "pattern absent"
+    # identically to "already redirected." If the macOS package.json schema
+    # changes and the "main" key stops matching, the wrapper would never load and
+    # the bundle would silently fail to launch — fail loudly here instead.
+    grep -q 'frame-fix-entry.js' "$pkg_json" \
+        || die "entry-point redirect did not take effect: \"main\" in $pkg_json does not point at frame-fix-entry.js. The macOS package.json schema may have changed — update the sed pattern in apply_patches() before sealing."
 
     # enable-cowork.py: plan 01-01 confirmed it MATCHES/PATCHES the macOS build
     # (gate fn minified to qEr(); regex fallback matched). Keep the step live.
