@@ -153,7 +153,6 @@ function createDirs(options) {
     coworkSessionsStateRoot,
     coworkLogsDir,
     legacyCoworkLogsDir,
-    // legacyClaudeAppSupportRoot removed — macOS path doesn't exist on Linux
   };
 }
 
