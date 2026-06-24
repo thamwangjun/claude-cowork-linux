@@ -225,6 +225,16 @@ bake_stubs() {
     [[ -f "$swift_src" ]] || die "Swift stub not found: $swift_src"
     [[ -f "$native_src" ]] || die "Native stub not found: $native_src"
 
+    # WR-04: launch-macos.sh's drift_check greps the packed asar for this exact
+    # marker to prove the stub survived the repack. If the Swift stub's load-time
+    # log line is ever renamed, that drift check would cry-wolf on a perfectly
+    # patched bundle. Assert the literal is present in the source here so the
+    # marker and the source can never silently diverge (keep STUB_MARKER in sync
+    # with launch-macos.sh).
+    local stub_marker="[claude-swift-stub]"
+    grep -qF "$stub_marker" "$swift_src" \
+        || die "Swift stub source no longer emits the drift marker '$stub_marker' ($swift_src). Update STUB_MARKER in launch-macos.sh and this assertion together."
+
     mkdir -p "$EXTRACT_DIR/node_modules/@ant/claude-swift/js"
     mkdir -p "$EXTRACT_DIR/node_modules/@ant/claude-native"
     cp "$swift_src" "$EXTRACT_DIR/node_modules/@ant/claude-swift/js/index.js"

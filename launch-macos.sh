@@ -44,6 +44,9 @@ COPY_MACOS_BINARY="$COPY_APP/Contents/MacOS/Claude"
 # Stub marker baked into the repacked asar by install-macos.sh (bake_stubs()):
 # the Swift stub logs this distinctive string at module load. Its presence in
 # the packed asar proves our stub replacement survived the latest repack.
+# WR-04: install-macos.sh bake_stubs() asserts this same literal is present in
+# the Swift stub source, so a rename can never make this drift check cry-wolf.
+# Keep this value in sync with that assertion.
 STUB_MARKER="[claude-swift-stub]"
 
 # Launch mode: default uses `open -a` (D-02). --electron invokes the bundled
