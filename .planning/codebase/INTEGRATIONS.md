@@ -1,6 +1,6 @@
 # External Integrations
 
-**Analysis Date:** 2026-04-15
+**Analysis Date:** 2026-06-24
 
 ## APIs & External Services
 
@@ -22,7 +22,7 @@
 - `https://formulae.brew.sh/api/cask/claude.json` — used by `fetch-dmg.js` to discover the latest Claude Desktop DMG download URL
   - SDK/Client: Node.js built-in `https` module (no npm deps)
   - Auth: None (public API)
-  - Used at: install/update time, not at runtime
+  - Used at: install/update time, not at runtime (also invoked by `PKGBUILD` to resolve the package version)
 
 **claude.ai webapp:**
 - Loaded in Electron's BrowserWindow — serves the Claude chat UI rendered by the renderer process
@@ -31,7 +31,7 @@
 
 **auth.anthropic.com:**
 - OAuth callback URL — the stub's `openUrl` handler in `stubs/@ant/claude-native/index.js` validates that opened URLs belong to `https://claude.ai` or `https://auth.anthropic.com` before calling `xdg-open`
-  - The OAuth flow itself is handled entirely by the upstream Electron app (unmodified Claude Desktop)
+  - The OAuth flow itself is handled entirely by the upstream Electron app (unmodified Claude Desktop, upstream version 1.1.5368)
 
 ## Data Storage
 
@@ -61,6 +61,7 @@
 **Credential Security:**
 - `stubs/cowork/credential_classifier.js` — pattern-based credential detection; used by `redactCredentials()` before any credential-adjacent strings are logged
 - `BLOCKED_ENV_KEY_PATTERN` in `stubs/@ant/claude-swift/js/index.js` — blocks `oauth_token`, `bearer_token`, `session_cookie`, `ANTHROPIC_AUTH_TOKEN` from leaking into child process environment via `additionalEnv`
+- `stubs/cowork/env_filter.js` — environment allowlist enforcement for spawned processes
 - Auth values are never logged unredacted — all logging goes through `redactForLogs()` which calls `redactCredentials()`
 
 ## Monitoring & Observability
@@ -140,4 +141,4 @@
 
 ---
 
-*Integration audit: 2026-04-15*
+*Integration audit: 2026-06-24*

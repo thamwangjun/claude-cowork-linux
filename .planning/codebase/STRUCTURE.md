@@ -1,6 +1,6 @@
 # Codebase Structure
 
-**Analysis Date:** 2026-04-15
+**Analysis Date:** 2026-06-24
 
 ## Directory Layout
 
@@ -10,43 +10,49 @@ claude-cowork-linux/
 │   ├── @ant/
 │   │   ├── claude-swift/
 │   │   │   └── js/
-│   │   │       └── index.js        # VM/spawn stub (primary: 1914 lines)
+│   │   │       └── index.js        # VM/spawn stub (primary: 2009 lines)
 │   │   └── claude-native/
 │   │       └── index.js            # Native addon stub (321 lines)
-│   ├── cowork/                     # Orchestration modules (15 files)
+│   ├── cowork/                     # Orchestration + security-rail modules (26 files)
 │   │   ├── asar_adapter.js         # Path aliasing for asar filesystem calls
+│   │   ├── auto_permissions_cap.js # Phase 2: TTL cap on auto-permissions toggles
+│   │   ├── bridge_canary.js        # Phase 4: alarm on unseen bridge channel suffixes
+│   │   ├── cowork-plugin-shim.sh   # Plugin shim shell script
 │   │   ├── credential_classifier.js# Credential detection and log redaction
 │   │   ├── dirs.js                 # XDG path factory and VM→host translation
 │   │   ├── eipc_channel.js         # EIPC channel name parser
+│   │   ├── env_filter.js           # Env allowlist + spawn env filtering
 │   │   ├── file_identity.js        # File identity/fingerprinting helpers
 │   │   ├── file_registry.js        # Per-session file tracking registry
 │   │   ├── file_watch_manager.js   # Filesystem watch state manager
 │   │   ├── ipc_overrides.js        # IPC handler replacement registry
 │   │   ├── ipc_tap.js              # IPC traffic logging
 │   │   ├── linux_ipc_stubs.js      # Static stub responses for macOS-only IPCs
+│   │   ├── mount_root_bound.js     # Phase 3: refuse overly-broad mount roots
 │   │   ├── portal_shortcuts.js     # Portal/shortcut IPC stubs
 │   │   ├── process_manager.js      # CLI subprocess spawning and lifecycle
 │   │   ├── resume_coordinator.js   # Session resume strategy and retry
+│   │   ├── scheduled_task_gate.js  # Phase 6: gate scheduled-task auto-approval
 │   │   ├── session_normalization.js# Transcript message type filtering
-│   │   ├── session_orchestrator.js # Full session lifecycle (1848 lines)
-│   │   ├── session_store.js        # Session metadata persistence (752 lines)
-│   │   ├── sessions_api.js         # Sessions HTTP API with CRLF guards
+│   │   ├── session_orchestrator.js # Full session lifecycle (1882 lines)
+│   │   ├── session_store.js        # Session metadata persistence (782 lines)
+│   │   ├── sessions_api.js         # Sessions API with CRLF guards
+│   │   ├── startup_check.js        # Phase 7: startup self-test for wrapper rails
 │   │   ├── stream_protocol.js      # CLI stdout JSON line parser
+│   │   ├── tool_preflight_policy.js# Phase 5: per-tool auto-approval predicate
 │   │   └── transcript_store.js     # JSONL transcript file discovery
 │   └── frame-fix/
 │       ├── frame-fix-entry.js      # Electron main entry (4 lines — bootstraps wrapper)
-│       └── frame-fix-wrapper.js    # Early bootstrap and IPC intercept (1178 lines)
+│       └── frame-fix-wrapper.js    # Early bootstrap and IPC intercept (1392 lines)
 ├── linux-app-extracted/            # Extracted Claude Desktop asar (generated, not edited)
-│   ├── frame-fix-entry.js          # Symlinked/copied entry point
-│   ├── frame-fix-wrapper.js        # Symlinked/copied wrapper
-│   ├── node_modules/               # Electron dependencies
+│   ├── node_modules/               # Electron dependencies + symlinked stubs
 │   ├── package.json                # Patched: "main" points to frame-fix-entry.js
 │   └── resources/
 │       ├── app.asar                # Upstream Claude Desktop app (read-only)
 │       └── i18n/                   # Locale JSON files needed at runtime
 ├── tests/
 │   └── node/
-│       └── current-path/           # Node.js test files (22 test files, *.test.cjs)
+│       └── current-path/           # Node.js test files (29 *.test.cjs)
 ├── config/
 │   └── hyprland/                   # Hyprland compositor config example
 ├── docs/
@@ -56,8 +62,11 @@ claude-cowork-linux/
 │   ├── ISSUE_TEMPLATE/             # Issue templates
 │   └── workflows/                  # CI workflow definitions
 ├── .planning/
-│   └── codebase/                   # Architecture analysis documents
+│   ├── codebase/                   # Architecture analysis documents
+│   ├── phases/                     # Phase planning docs
+│   └── research/                   # Research notes
 ├── launch.sh                       # Primary launch script
+├── launch-devtools.sh              # Launch with devtools
 ├── install.sh                      # Install + patch application script
 ├── test-launch.sh                  # Test launch with patch reapplication
 ├── test-local.sh                   # Local test runner
@@ -75,7 +84,7 @@ claude-cowork-linux/
 
 **`stubs/@ant/claude-swift/js/`:**
 - Purpose: Replaces the macOS Swift VM native addon entirely. The asar `require()`s this module and calls `module.default.vm.spawn()` to launch CLI processes
-- Contains: Single `index.js` with `vm.spawn()`, `vm.kill()`, `vm.setEventCallbacks()`, binary path resolution, mount symlink creation, env filtering
+- Contains: Single `index.js` with `vm.spawn()`, `vm.kill()`, `vm.setEventCallbacks()`, binary path resolution, mount symlink creation, env filtering delegation
 - Key files: `stubs/@ant/claude-swift/js/index.js`
 
 **`stubs/@ant/claude-native/`:**
@@ -84,31 +93,31 @@ claude-cowork-linux/
 - Key files: `stubs/@ant/claude-native/index.js`
 
 **`stubs/cowork/`:**
-- Purpose: All supporting orchestration logic. These modules are consumed by both native stubs and the frame-fix wrapper. Never loaded by the asar directly
-- Contains: 15 focused modules covering IPC interception, session lifecycle, path management, security, persistence, stream parsing
-- Key files: `stubs/cowork/session_orchestrator.js`, `stubs/cowork/dirs.js`, `stubs/cowork/session_store.js`, `stubs/cowork/ipc_overrides.js`, `stubs/cowork/credential_classifier.js`
+- Purpose: All supporting orchestration and security-rail logic. Consumed by both native stubs and the frame-fix wrapper. Never loaded by the asar directly
+- Contains: 26 focused modules covering IPC interception, session lifecycle, path management, security, persistence, stream parsing, and the Phase 1–7 security rails
+- Key files: `stubs/cowork/session_orchestrator.js`, `stubs/cowork/dirs.js`, `stubs/cowork/session_store.js`, `stubs/cowork/ipc_overrides.js`, `stubs/cowork/credential_classifier.js`, `stubs/cowork/env_filter.js`
 
 **`stubs/frame-fix/`:**
 - Purpose: The bootstrap shim loaded as the Electron app's `"main"` entry before the asar's own code
-- Contains: `frame-fix-entry.js` (4 lines, loads wrapper then asar main), `frame-fix-wrapper.js` (patches IPC registration, bridge, systemPreferences)
+- Contains: `frame-fix-entry.js` (4 lines, loads wrapper then asar main), `frame-fix-wrapper.js` (patches IPC registration, bridge, systemPreferences, wires security rails)
 - Key files: `stubs/frame-fix/frame-fix-wrapper.js`
 
 **`linux-app-extracted/`:**
 - Purpose: Working copy of extracted Claude Desktop app; stubs are symlinked/copied here; `launch.sh` repacks it into an asar before each launch
-- Contains: Patched `package.json`, `frame-fix-entry.js`, `frame-fix-wrapper.js`, `node_modules/` with stub modules, `resources/app.asar`
+- Contains: Patched `package.json`, `node_modules/` with stub modules, `resources/app.asar`
 - Generated: Partially (populated by `install.sh`); the asar itself is upstream binary
-- Committed: No (excluded from git, `index.js` described as untracked build artifact)
+- Committed: No (excluded from git; `index.js` is an untracked build artifact)
 
 **`tests/node/current-path/`:**
-- Purpose: Node.js unit and regression tests for all cowork stub modules
-- Contains: 22 `.test.cjs` files, one per module under test
-- Key files: One test file per stub module, e.g., `session_orchestrator.test.cjs`, `dirs.test.cjs`, `credential_classifier.test.cjs`
+- Purpose: Node.js unit and regression tests for all cowork stub modules and security rails
+- Contains: 29 `.test.cjs` files, roughly one per module under test
+- Key files: One test file per stub module, e.g., `session_orchestrator.test.cjs`, `dirs.test.cjs`, `mount_root_bound.test.cjs`
 
 ## Key File Locations
 
 **Entry Points:**
 - `stubs/frame-fix/frame-fix-entry.js`: Electron `"main"` — first code executed; loads wrapper then asar
-- `stubs/frame-fix/frame-fix-wrapper.js`: Bootstrap shim — patches IPC, stubs APIs, initializes orchestration
+- `stubs/frame-fix/frame-fix-wrapper.js`: Bootstrap shim — patches IPC, stubs APIs, wires security rails, initializes orchestration
 - `stubs/@ant/claude-swift/js/index.js`: VM spawn stub — called by asar to launch Claude Code CLI
 
 **Configuration:**
@@ -121,6 +130,10 @@ claude-cowork-linux/
 - `stubs/cowork/dirs.js`: All XDG paths, VM→host path translation
 - `stubs/cowork/ipc_overrides.js`: IPC handler override registry with file read, MIME handling
 - `stubs/cowork/credential_classifier.js`: Credential redaction used in all log paths
+- `stubs/cowork/env_filter.js`: Spawn env allowlist
+
+**Security Rails:**
+- `stubs/cowork/auto_permissions_cap.js`, `mount_root_bound.js`, `scheduled_task_gate.js`, `tool_preflight_policy.js`, `bridge_canary.js`, `startup_check.js`
 
 **Patching Scripts:**
 - `install.sh`: Apply all 4 patches, extract asar, set up symlinks
@@ -133,18 +146,19 @@ claude-cowork-linux/
 ## Naming Conventions
 
 **Files:**
-- Stub modules: `snake_case.js` (e.g., `session_orchestrator.js`, `credential_classifier.js`)
+- Stub modules: `snake_case.js` (e.g., `session_orchestrator.js`, `mount_root_bound.js`)
 - Test files: `snake_case.test.cjs` mirroring the module name (e.g., `session_orchestrator.test.cjs`)
-- Shell scripts: `kebab-case.sh` (e.g., `launch.sh`, `test-launch.sh`, `fetch-dmg.js`)
+- Shell scripts: `kebab-case.sh` (e.g., `launch.sh`, `test-launch.sh`)
 - Frame-fix files: `kebab-case.js` (e.g., `frame-fix-wrapper.js`, `frame-fix-entry.js`)
 
 **Directories:**
 - Stub namespaces follow npm scoped package convention: `stubs/@ant/claude-swift/js/`
-- Orchestration modules flat in `stubs/cowork/` (no subdirectories)
+- Orchestration and security-rail modules flat in `stubs/cowork/` (no subdirectories)
 - Tests flat in `tests/node/current-path/`
 
 **Exports:**
-- Factory functions named `create<ModuleName>()` returning plain objects (e.g., `createSessionOrchestrator()`, `createSessionStore()`, `createDirs()`)
+- Factory functions named `create<ModuleName>()` returning plain objects (e.g., `createSessionOrchestrator()`, `createSessionStore()`, `createDirs()`, `createAutoPermissionsCap()`)
+- Predicate-style rails export the predicate plus constants (e.g., `isMountRootTooBroad`, `runStartupCheck`/`defaultLogPath`, `DEFAULT_CAP_MS`)
 - Utility functions exported individually at module bottom via `module.exports = { ... }`
 
 ## Where to Add New Code
@@ -159,13 +173,22 @@ claude-cowork-linux/
 - Supporting logic: `stubs/cowork/process_manager.js` (if subprocess-related)
 - Tests: `tests/node/current-path/session_orchestrator.test.cjs`
 
+**New security rail / guard:**
+- Implementation: `stubs/cowork/<rail_name>.js` as a pure predicate or small factory closure
+- Wire it in `stubs/frame-fix/frame-fix-wrapper.js` at the IPC or spawn boundary; register it with `startup_check.js` if it is load-bearing
+- Tests: `tests/node/current-path/<rail_name>.test.cjs`
+
 **New path or directory:**
 - Register in `stubs/cowork/dirs.js` inside `createDirs()` return object
 - Tests: `tests/node/current-path/dirs.test.cjs`
 
 **New credential pattern to redact:**
-- Add prefix to `TOKEN_PREFIXES` array in `stubs/cowork/credential_classifier.js`
+- Add prefix to the token prefix list in `stubs/cowork/credential_classifier.js`
 - Tests: `tests/node/current-path/credential_classifier.test.cjs`
+
+**New allowlisted env var:**
+- Add to `ENV_ALLOWLIST` or `ADDITIONAL_ENV_ALLOWLIST` in `stubs/cowork/env_filter.js`
+- Tests: `tests/node/current-path/env_filter.test.cjs`
 
 **New utility module:**
 - Implementation: `stubs/cowork/<module_name>.js` using factory function pattern
@@ -177,18 +200,18 @@ claude-cowork-linux/
 **`linux-app-extracted/`:**
 - Purpose: Working copy of the Claude Desktop Electron app with stubs injected
 - Generated: Populated by `install.sh` from a downloaded DMG; `launch.sh` repacks it before each run
-- Committed: No — `index.js` (the asar-internal IPC handler setup file) is described as an untracked build artifact; edit it directly in this directory then repack via `launch.sh`
+- Committed: No — `index.js` (asar-internal IPC handler setup) is an untracked build artifact; edit it directly here then repack via `launch.sh`
 
-**`.planning/codebase/`:**
-- Purpose: Architecture analysis documents consumed by planning and execution tooling
-- Generated: Yes (by analysis tooling)
+**`.planning/`:**
+- Purpose: Codebase analysis (`codebase/`), phase planning (`phases/`), and research notes (`research/`) consumed by planning and execution tooling
+- Generated: Yes (by analysis/planning tooling)
 - Committed: Yes
 
 **`stubs/@ant/`:**
-- Purpose: Mimics the npm scoped package paths that the asar's `require()` calls resolve to; these directories are symlinked into `linux-app-extracted/node_modules/@ant/`
+- Purpose: Mimics the npm scoped package paths that the asar's `require()` calls resolve to; symlinked into `linux-app-extracted/node_modules/@ant/`
 - Generated: No — source controlled
 - Committed: Yes
 
 ---
 
-*Structure analysis: 2026-04-15*
+*Structure analysis: 2026-06-24*

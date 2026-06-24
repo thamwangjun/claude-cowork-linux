@@ -1,24 +1,24 @@
 # Coding Conventions
 
-**Analysis Date:** 2026-04-15
+**Analysis Date:** 2026-06-24
 
 ## Naming Patterns
 
 **Files:**
-- Use `snake_case` for all stub module files: `session_orchestrator.js`, `credential_classifier.js`, `process_manager.js`
+- Use `snake_case` for all stub module files: `session_orchestrator.js`, `credential_classifier.js`, `process_manager.js`, `tool_preflight_policy.js`, `scheduled_task_gate.js`
 - Use `snake_case` for test files mirroring the module under test: `session_orchestrator.test.cjs`, `credential_classifier.test.cjs`
 - Use `kebab-case` for wrapper/entry files: `frame-fix-wrapper.js`, `frame-fix-entry.js`
 - Test files use `.test.cjs` extension (CommonJS required for Node test runner)
 
 **Functions:**
 - Use `camelCase` for all function names: `createSessionStore()`, `parseJsonLine()`, `normalizeBaseUrl()`
-- Factory functions use `create` prefix: `createSessionOrchestrator()`, `createDirs()`, `createFileRegistry()`
-- Predicate functions use `is` or `has` prefix: `isPathSafe()`, `isLocalSessionResultChannel()`, `hasAssistantResponse()`
+- Factory functions use `create` prefix: `createSessionOrchestrator()`, `createDirs()`, `createFileRegistry()`, `createAutoPermissionsCap()`
+- Predicate functions use `is`/`has`/`should` prefix: `isPathSafe()`, `isLocalSessionResultChannel()`, `hasAssistantResponse()`, `shouldAutoApprovePermission()`
 - Derivation helpers use verb prefix: `deriveSessionDirectory()`, `deriveSessionMetadataPath()`
 
 **Variables:**
 - Use `camelCase` for all variables: `sessionId`, `localAgentRoot`, `tempRoot`
-- Constants use `UPPER_SNAKE_CASE`: `ACTIVE_SESSION_RETENTION_MS`, `DEFAULT_STDIO`, `HIGH_ENTROPY_THRESHOLD`, `ENV_ALLOWLIST`
+- Constants use `UPPER_SNAKE_CASE`: `ACTIVE_SESSION_RETENTION_MS`, `DEFAULT_STDIO`, `HIGH_ENTROPY_THRESHOLD`, `ENV_ALLOWLIST`, `DEFAULT_CAP_MS`, `READ_SET`
 - Underscore-prefixed private bindings for internal-only use: `_translateVmPathStrict`, `_homeDir`, `_xdgConfigHome`
 
 **Types / Data Shapes:**
@@ -29,48 +29,46 @@
 ## Code Style
 
 **Formatting:**
-- No formatter config detected (no `.prettierrc`, `.eslintrc`, or `biome.json` in root)
+- No formatter config detected (no `.prettierrc`, `.eslintrc`, `biome.json`, or `.editorconfig` in root)
 - 2-space indentation consistently used throughout all stub files
 - Single quotes for string literals: `require('fs')`, `'use strict'`
 - Trailing newlines on all files
 
 **Linting:**
 - No linter config detected; code relies on explicit conventions documented in CLAUDE.md
-- `'use strict'` directive used in most but not all modules (present in: `stream_protocol.js`, `credential_classifier.js`, `ipc_tap.js`, `eipc_channel.js`, `ipc_overrides.js`, `portal_shortcuts.js`, `session_normalization.js`, `linux_ipc_stubs.js`)
-- Modules without `'use strict'`: `session_orchestrator.js`, `process_manager.js`, `dirs.js`, `session_store.js`, `asar_adapter.js`
+- `'use strict'` is the standard for newer (security-focused) modules but is NOT universal
+  - Present in: `scheduled_task_gate.js`, `tool_preflight_policy.js`, `auto_permissions_cap.js`, `bridge_canary.js`, `mount_root_bound.js`, `startup_check.js`, `stream_protocol.js`, `credential_classifier.js`, `ipc_tap.js`, `eipc_channel.js`, `ipc_overrides.js`, `portal_shortcuts.js`, `session_normalization.js`, `linux_ipc_stubs.js`, `scheduled_task_gate.js`
+  - Absent in older modules: `session_orchestrator.js`, `process_manager.js`, `dirs.js`, `session_store.js`, `asar_adapter.js`, `env_filter.js`, `file_registry.js`, `file_identity.js`, `file_watch_manager.js`, `resume_coordinator.js`, `sessions_api.js`, `transcript_store.js`
+  - When adding new modules, prefer `'use strict'` at the top.
 
 ## Module Structure
 
 **Section Headers:**
-Use `// ============================================================================` delimiters with a title and description comment block for each logical section within a file:
+Use `// ====...` delimiters (length varies, ~63-80 chars) with a title and a descriptive comment block for each logical section within a file. Newer modules include a multi-paragraph rationale block explaining the security/threat model and "rails not barriers" intent:
 
 ```javascript
-// ============================================================================
-// CREDENTIAL CLASSIFIER
-// ============================================================================
-// This module protects user privacy by detecting and redacting credentials
-// from logs, traces, and IPC messages. It's a critical security component
-// that prevents accidental leakage of API keys, tokens, and passwords.
+// ============================================================
+// Tool preflight path policy (Phase 5 — predicate)
+// ============================================================
+// When the auto-permissions toggle is on (and within the Phase 2 TTL
+// cap), this predicate decides whether a given tool invocation is
+// eligible for auto-approval. Anything that fails the predicate must
+// fall through to the asar's manual prompt.
 ```
 
 **Factory Pattern:**
-All modules export via factory functions that accept a deps/options object. Avoid module-level singletons except for constants:
+All modules export via factory functions that accept a deps/options object. Avoid module-level singletons except for constants. Closure-private state is preferred — do not export state-setting functions:
 
 ```javascript
-function createSessionStore({ localAgentRoot }) {
-  // ... internal state ...
-  return {
-    normalizeSessionRecord,
-    observeSessionId,
-    resolveMutationSessionId,
-  };
+function createAutoPermissionsCap({ capMs = DEFAULT_CAP_MS, log = console.log } = {}) {
+  // ... closure-private timers/state ...
+  return { /* named methods only */ };
 }
-
-module.exports = { createSessionStore, detectJsonIndentation, ... };
+module.exports = { createAutoPermissionsCap, ... };
 ```
 
 **Dependency Injection:**
-Inject all dependencies (fs, path, tracing, external modules) as named options rather than importing them inside function scope, except for Node builtins that are always available:
+Inject all dependencies (fs, path, tracing, external modules) as named options rather than importing them inside function scope, except for Node builtins that are always available. Provide safe defaults for optional deps (`trace = () => {}`, `log = console.log`):
 
 ```javascript
 function createProcessManager({
@@ -82,7 +80,7 @@ function createProcessManager({
 ```
 
 **Class Usage:**
-Classes are used sparingly. `MountManager` in `session_orchestrator.js` is an exception, wrapping internal state. Prefer plain factory functions.
+Classes are used sparingly. `MountManager` in `session_orchestrator.js` is an exception, wrapping internal state. Prefer plain factory functions returning objects with named methods.
 
 ## Import Organization
 
@@ -109,7 +107,6 @@ const { createFileWatchManager } = require('./file_watch_manager.js');
 - Return structured result objects rather than throwing for recoverable failures:
 
 ```javascript
-// Pattern used in process_manager.js and session_orchestrator.js
 const result = processManager.buildSpawnOptions({ ... });
 if (!result.success) {
   // result.error contains string description
@@ -142,6 +139,8 @@ err.relinkRequired = true;
 throw err;
 ```
 
+- For security gates that must deny, return a refused-handler / refusal result rather than silently passing through (see `scheduled_task_gate.js`, `tool_preflight_policy.js`). Default to deny when reachability cannot be statically proven.
+
 - Swallow truly unrecoverable I/O errors silently with empty catch where safe:
 
 ```javascript
@@ -152,7 +151,7 @@ try {
 
 ## Logging
 
-**Framework:** Custom `trace()` function (not a library)
+**Framework:** Custom `trace()` function (not a library); newer modules accept an injected `log` dependency defaulting to `console.log`.
 
 **Patterns:**
 - Use `trace()` for all debug logging (defined in `stubs/@ant/claude-swift/js/index.js`)
@@ -175,7 +174,8 @@ function trace(msg) {
 
 **When to Comment:**
 - Every file has a module-level block explaining purpose, key behaviors, and subsystems
-- Each function has a single-line or multi-line comment explaining the *why*, not just *what*
+- Newer security modules include a threat-model rationale and an explicit "rails not barriers" statement describing why a default is opinionated but user-overridable
+- Each function has a single- or multi-line comment explaining the *why*, not just *what*
 - Historical bug fixes are explained with inline comments referencing the root cause
 
 **Comment Style:**
@@ -208,11 +208,14 @@ function deriveSessionDirectory(configDirPath) {
 ## Security Conventions
 
 - Always use `execFile`/`spawn` with argument arrays, never string interpolation in shell commands
-- Validate paths with `isPathSafe()` before any filesystem operation on user-supplied paths
-- Allowlist environment variables (`ENV_ALLOWLIST`) before passing to spawned processes
+- Validate paths with `isPathSafe()` before any filesystem operation on user-supplied paths; use realpath-based containment checks for tool path-arg policy (`tool_preflight_policy.js`)
+- Allowlist environment variables (`ENV_ALLOWLIST` / `env_filter.js`) before passing to spawned processes
+- Allowlist tools for auto-approval (`READ_SET` in `tool_preflight_policy.js`); default to manual prompt for anything with exec/write/network affordances
+- Bound upstream-default drift with TTL caps (`auto_permissions_cap.js`) rather than trusting permissive defaults
+- Default to deny for IPC mutations whose bridge-reachability cannot be statically proven (`scheduled_task_gate.js`)
 - Log file permissions: `0o600` for trace log, `0o700` for log directory
 - Never log credential values unredacted; always pass through `redactCredentials()`
 
 ---
 
-*Convention analysis: 2026-04-15*
+*Convention analysis: 2026-06-24*
