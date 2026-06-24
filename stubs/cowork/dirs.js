@@ -88,6 +88,13 @@ function createDirs(options) {
   const homeDir = options && typeof options.homeDir === 'string' && options.homeDir.trim()
     ? path.resolve(options.homeDir)
     : os.homedir();
+  // Resolve the REAL platform via injection (test parity) or process.platform.
+  // NEVER read os.platform()/live process.platform inside a stub loaded after
+  // frame-fix-wrapper, which spoofs both to 'darwin'. createDirs() runs at the
+  // very top of bootstrap (frame-fix-wrapper:530) before the spoof getter is
+  // installed, so process.platform is the real value here; the options.platform
+  // override exists purely so the Linux test suite can exercise both branches.
+  const platform = (options && options.platform) || process.platform;
 
   // Resolve XDG paths with fallbacks to Linux defaults
   const xdgConfigHome = resolveAbsoluteDirectory(env.XDG_CONFIG_HOME, path.join(homeDir, '.config'));
@@ -96,11 +103,18 @@ function createDirs(options) {
   const xdgStateHome = resolveAbsoluteDirectory(env.XDG_STATE_HOME, path.join(homeDir, '.local', 'state'));
   const xdgRuntimeDir = resolveAbsoluteDirectory(env.XDG_RUNTIME_DIR, path.join(xdgStateHome, 'runtime'));
 
-  // Legacy macOS path for migration/compatibility
-  // Legacy macOS path removed — ~/Library/Application Support/Claude never exists on Linux
-
-  // Claude Desktop paths (shared between macOS and Linux builds)
-  const claudeConfigRoot = path.join(xdgConfigHome, 'Claude');
+  // Claude Desktop paths.
+  //   - darwin (PATH-01/03): the real macOS app stores everything under
+  //     ~/Library/Application Support/Claude. On a real Mac this directory
+  //     already exists and the asar agrees with it, so the stub layer must
+  //     route there — no XDG, no path rewrites, no Projects-dir-not-found.
+  //   - linux (else): XDG Base Directory layout, byte-identical to the prior
+  //     behavior. The 'local-agent-mode-sessions' literal (PATH-03) was
+  //     confirmed by plan 01-01's macOS asar grep to match on BOTH platforms,
+  //     so the session-dir constant is shared — only the config root branches.
+  const claudeConfigRoot = platform === 'darwin'
+    ? path.join(homeDir, 'Library', 'Application Support', 'Claude')
+    : path.join(xdgConfigHome, 'Claude');
   const claudeLogsDir = path.join(claudeConfigRoot, 'logs');
   const claudeLocalAgentRoot = path.join(claudeConfigRoot, 'local-agent-mode-sessions');
   const claudeVmBundlesDir = path.join(claudeConfigRoot, 'vm_bundles');

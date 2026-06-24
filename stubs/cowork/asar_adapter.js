@@ -7,28 +7,51 @@ const { filterTranscriptMessages } = require('./session_normalization.js');
 // and the XDG path that Electron actually uses on Linux.
 const os = require('os');
 const _homeDir = os.homedir();
+// Capture the REAL platform at module load. frame-fix-wrapper spoofs
+// process.platform/os.platform() to 'darwin' once its getter installs, so any
+// stub loaded afterwards that branches on live process.platform always sees
+// 'darwin'. This capture (and the injectable `platform` arg below) is the only
+// safe way to distinguish hosts inside the stub layer.
+const REAL_PLATFORM = process.platform;
 const _xdgConfigHome = (typeof process.env.XDG_CONFIG_HOME === 'string' && process.env.XDG_CONFIG_HOME.trim())
   ? path.resolve(process.env.XDG_CONFIG_HOME)
   : path.join(_homeDir, '.config');
-const _legacyLocalAgentRoot = path.join(_homeDir, 'Library', 'Application Support', 'Claude', 'LocalAgentModeSessions');
-const _xdgLocalAgentRoot = path.join(_xdgConfigHome, 'Claude', 'local-agent-mode-sessions');
 
-const DEFAULT_FILESYSTEM_PATH_ALIASES = [
-  // Critical: macOS-style paths the asar constructs → actual XDG paths on Linux
-  {
-    from: _legacyLocalAgentRoot,
-    to: _xdgLocalAgentRoot,
-  },
-  // Project-specific aliases (historical)
-  {
-    from: path.join(_homeDir, 'dev', 'claude-cowork-linux', 'backend'),
-    to: path.join(_homeDir, 'dev', 'claude-linux', 'backend'),
-  },
-  {
-    from: path.join(_homeDir, 'dev', 'claude-cowork-linux', 'cowork-ui'),
-    to: path.join(_homeDir, 'dev', 'claude-linux', 'cowork-ui'),
-  },
-];
+// Build the macOS→XDG / stale-repo alias list. On darwin (PATH-02) this is
+// ALWAYS empty: the `from` paths (~/Library/Application Support/...) ARE the
+// real macOS paths, so aliasing them to a non-existent XDG `to` would invert
+// the mapping (Pitfall 11). rewriteAliasedFilePath() already short-circuits
+// when the input path exists, but per Pitfall 11 we do NOT rely on that guard
+// alone — the list is emptied explicitly so no alias can ever fire on macOS.
+// `platform`/`homeDir`/`xdgConfigHome` are injectable purely for test parity.
+function buildDefaultFilesystemPathAliases(opts) {
+  const platform = (opts && opts.platform) || REAL_PLATFORM;
+  if (platform === 'darwin') {
+    return [];
+  }
+  const homeDir = (opts && opts.homeDir) || _homeDir;
+  const xdgConfigHome = (opts && opts.xdgConfigHome) || _xdgConfigHome;
+  const legacyLocalAgentRoot = path.join(homeDir, 'Library', 'Application Support', 'Claude', 'LocalAgentModeSessions');
+  const xdgLocalAgentRoot = path.join(xdgConfigHome, 'Claude', 'local-agent-mode-sessions');
+  return [
+    // Critical: macOS-style paths the asar constructs → actual XDG paths on Linux
+    {
+      from: legacyLocalAgentRoot,
+      to: xdgLocalAgentRoot,
+    },
+    // Project-specific aliases (historical)
+    {
+      from: path.join(homeDir, 'dev', 'claude-cowork-linux', 'backend'),
+      to: path.join(homeDir, 'dev', 'claude-linux', 'backend'),
+    },
+    {
+      from: path.join(homeDir, 'dev', 'claude-cowork-linux', 'cowork-ui'),
+      to: path.join(homeDir, 'dev', 'claude-linux', 'cowork-ui'),
+    },
+  ];
+}
+
+const DEFAULT_FILESYSTEM_PATH_ALIASES = buildDefaultFilesystemPathAliases();
 
 function isLocalSessionResultChannel(channel) {
   if (typeof channel !== 'string') {
@@ -528,6 +551,7 @@ function createAsarAdapter(options) {
 }
 
 module.exports = {
+  buildDefaultFilesystemPathAliases,
   createAsarAdapter,
   DEFAULT_FILESYSTEM_PATH_ALIASES,
   describeFileSystemRelinkIpcSurface,

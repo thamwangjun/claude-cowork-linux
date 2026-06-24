@@ -28,6 +28,7 @@ test('createDirs uses XDG defaults when env vars are unset', () => {
   const dirs = createDirs({
     env: {},
     homeDir: '/home/tester',
+    platform: 'linux',
   });
 
   assert.equal(dirs.xdgConfigHome, '/home/tester/.config');
@@ -45,6 +46,43 @@ test('createDirs uses XDG defaults when env vars are unset', () => {
   ]);
 });
 
+test('createDirs routes the config root under ~/Library/Application Support on darwin (PATH-01/03)', () => {
+  const dirs = createDirs({
+    platform: 'darwin',
+    homeDir: '/Users/test',
+  });
+
+  // PATH-01: macOS app-support root, NOT XDG ~/.config.
+  assert.equal(dirs.claudeConfigRoot, '/Users/test/Library/Application Support/Claude');
+  // PATH-03: shared session-dir literal cascades under the macOS root.
+  assert.equal(
+    dirs.claudeLocalAgentRoot,
+    '/Users/test/Library/Application Support/Claude/local-agent-mode-sessions'
+  );
+  assert.equal(
+    dirs.claudeSessionsBase,
+    '/Users/test/Library/Application Support/Claude/local-agent-mode-sessions/sessions'
+  );
+  assert.equal(dirs.claudeLogsDir, '/Users/test/Library/Application Support/Claude/logs');
+});
+
+test('createDirs leaves the Linux XDG config root byte-identical on the linux branch', () => {
+  // Linux branch (platform injected) — guards the existing 215+ suite against
+  // regression from the new darwin branch. Injection keeps the assertion
+  // host-independent (it would otherwise take the darwin branch on a Mac).
+  const dirs = createDirs({
+    env: {},
+    homeDir: '/home/tester',
+    platform: 'linux',
+  });
+
+  assert.equal(dirs.claudeConfigRoot, '/home/tester/.config/Claude');
+  assert.equal(
+    dirs.claudeSessionsBase,
+    '/home/tester/.config/Claude/local-agent-mode-sessions/sessions'
+  );
+});
+
 test('createDirs respects absolute XDG overrides', () => {
   const dirs = createDirs({
     env: {
@@ -55,6 +93,7 @@ test('createDirs respects absolute XDG overrides', () => {
       XDG_RUNTIME_DIR: '/run/user/1234',
     },
     homeDir: '/home/tester',
+    platform: 'linux',
   });
 
   assert.equal(dirs.xdgConfigHome, '/tmp/config-home');
@@ -74,6 +113,7 @@ test('session file registry helpers map local sessions into XDG data and state r
   const dirs = createDirs({
     env: {},
     homeDir: '/home/tester',
+    platform: 'linux',
   });
 
   assert.equal(

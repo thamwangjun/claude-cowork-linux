@@ -6,6 +6,7 @@ const path = require('path');
 
 const {
   DEFAULT_FILESYSTEM_PATH_ALIASES,
+  buildDefaultFilesystemPathAliases,
   createAsarAdapter,
   describeFileSystemRelinkIpcSurface,
   filterTranscriptMessages,
@@ -665,27 +666,37 @@ test('wrapHandler resolves FileSystem paths against the requesting session inste
   assert.deepEqual(seenPaths, [recoveredPath]);
 });
 
-test('default file-system aliases include macOS-to-XDG mapping and project sources', () => {
-  const homeDir = require('os').homedir();
-  const xdgConfigHome = (typeof process.env.XDG_CONFIG_HOME === 'string' && process.env.XDG_CONFIG_HOME.trim())
-    ? require('path').resolve(process.env.XDG_CONFIG_HOME)
-    : require('path').join(homeDir, '.config');
+test('default file-system aliases include macOS-to-XDG mapping and project sources on Linux', () => {
+  // Exercise the Linux branch explicitly via injection so this assertion stays
+  // green regardless of the host the suite runs on (PATH-02). The static
+  // DEFAULT_FILESYSTEM_PATH_ALIASES is platform-gated and is [] on a darwin host.
+  const homeDir = '/home/tester';
+  const xdgConfigHome = '/home/tester/.config';
+  const aliases = buildDefaultFilesystemPathAliases({ platform: 'linux', homeDir, xdgConfigHome });
 
-  assert.equal(DEFAULT_FILESYSTEM_PATH_ALIASES.length, 3);
+  assert.equal(aliases.length, 3);
 
   // First alias: macOS LocalAgentModeSessions → XDG local-agent-mode-sessions
   assert.equal(
-    DEFAULT_FILESYSTEM_PATH_ALIASES[0].from,
+    aliases[0].from,
     require('path').join(homeDir, 'Library', 'Application Support', 'Claude', 'LocalAgentModeSessions'),
   );
   assert.equal(
-    DEFAULT_FILESYSTEM_PATH_ALIASES[0].to,
+    aliases[0].to,
     require('path').join(xdgConfigHome, 'Claude', 'local-agent-mode-sessions'),
   );
 
   // Remaining aliases: project-specific
-  assert.equal(DEFAULT_FILESYSTEM_PATH_ALIASES[1].from, require('path').join(homeDir, 'dev', 'claude-cowork-linux', 'backend'));
-  assert.equal(DEFAULT_FILESYSTEM_PATH_ALIASES[2].from, require('path').join(homeDir, 'dev', 'claude-cowork-linux', 'cowork-ui'));
+  assert.equal(aliases[1].from, require('path').join(homeDir, 'dev', 'claude-cowork-linux', 'backend'));
+  assert.equal(aliases[2].from, require('path').join(homeDir, 'dev', 'claude-cowork-linux', 'cowork-ui'));
+});
+
+test('default file-system aliases are EMPTY on darwin so no alias inverts (PATH-02, Pitfall 11)', () => {
+  // On macOS the ~/Library/Application Support paths are the REAL paths; aliasing
+  // them to a non-existent XDG target would invert the mapping. The list must be
+  // explicitly empty — not merely short-circuited at rewrite time.
+  const darwinAliases = buildDefaultFilesystemPathAliases({ platform: 'darwin', homeDir: '/Users/test' });
+  assert.deepEqual(darwinAliases, []);
 });
 
 test('wrapHandler marks start/getSession activity in the session store', async () => {
