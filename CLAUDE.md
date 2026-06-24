@@ -21,11 +21,11 @@ Replaces macOS VM + Swift addon with direct process spawning on Linux.
                        │                                   │
             ┌──────────▼──────────┐             ┌──────────▼──────────┐
             │  stubs/cowork/      │             │   vm.spawn() / kill  │
-            │  (15 orchestration  │             │   filterEnv()        │
-            │   modules: IPC tap, │             │   path translation   │
-            │   session store,    │             └──────────┬──────────┘
-            │   process mgr, ...) │                        │
-            └─────────────────────┘             ┌──────────▼──────────┐
+            │  (26 orchestration  │             │   filterEnv()        │
+            │   + security-rail   │             │   path translation   │
+            │   modules: IPC tap, │             └──────────┬──────────┘
+            │   session store,    │                        │
+            │   Phase 1-7 rails)  │             ┌──────────▼──────────┐
                                                 │   Claude Code CLI   │
                                                 │  (~/.local/bin/     │
                                                 │        claude)      │
@@ -85,8 +85,15 @@ plans (dirs.js, install pipeline) and are first-party verified, not assumed.
 | `stubs/cowork/dirs.js` | XDG Base Directory paths, macOS-to-XDG path aliasing | YES -- primary |
 | `stubs/cowork/process_manager.js` | Process spawning with argument arrays, lifecycle management | YES -- primary |
 | `stubs/cowork/session_store.js` | Session persistence (sessions.json), hydration | YES -- primary |
-| `stubs/cowork/credential_classifier.js` | Credential detection patterns for token filtering | YES -- security |
+| `stubs/cowork/credential_classifier.js` | Credential detection patterns for token filtering, log redaction | YES -- security |
+| `stubs/cowork/env_filter.js` | Spawn env allowlist (`ENV_ALLOWLIST`/`ADDITIONAL_ENV_ALLOWLIST`), extracted from Swift stub | YES -- security |
 | `stubs/cowork/sessions_api.js` | Sessions API with CRLF guards, FD bounds checking | YES -- security |
+| `stubs/cowork/auto_permissions_cap.js` | Phase 2 rail: TTL cap on auto-permissions / bypass-permissions toggles | YES -- security |
+| `stubs/cowork/mount_root_bound.js` | Phase 3 rail: refuses overly-broad mount roots (`isMountRootTooBroad`) | YES -- security |
+| `stubs/cowork/bridge_canary.js` | Phase 4 rail: alarms on unseen bridge channel suffixes at registration | YES -- security |
+| `stubs/cowork/tool_preflight_policy.js` | Phase 5 rail: per-tool auto-approval eligibility predicate | YES -- security |
+| `stubs/cowork/scheduled_task_gate.js` | Phase 6 rail: gates scheduled-task auto-approval | YES -- security |
+| `stubs/cowork/startup_check.js` | Phase 7 rail: startup self-test that load-bearing rails are wired | YES -- security |
 | `stubs/frame-fix/frame-fix-wrapper.js` | Early bootstrap: TMPDIR fix, platform spoofing, graceful shutdown | YES -- primary |
 | `launch.sh` | Launch script: password-store detection, Wayland/Ozone flags, Code tab binary fixup, asar repacking | YES |
 | `fetch-dmg.js` | Auto-download Claude DMG via Node.js (replaces Python/rnet) | YES |
@@ -381,6 +388,22 @@ session-specific dirs (projects, plans, backups) local for transcript isolation.
 Symlinked: `commands/`, `skills/`, `agents/`, `hooks/`, `plugins/`, `CLAUDE.md`,
 `settings.json`, `settings.local.json`.
 
+### Security Rails (Phase 1–7 guards)
+A set of independent, mostly opt-in guards layer over the spawn and IPC boundaries
+to constrain auto-approval and dangerous operations. Each is a pure predicate or
+small factory closure wired in at the wrapper boundary (`frame-fix-wrapper.js`),
+with a dedicated `*.test.cjs`:
+
+- `auto_permissions_cap.js` — TTL cap so `autoPermissionsModeEnabled` /
+  `bypassPermissionsModeEnabled` toggles auto-expire (`createAutoPermissionsCap`, `DEFAULT_CAP_MS`)
+- `mount_root_bound.js` — refuses overly-broad mount roots that defeat the sandbox bound (`isMountRootTooBroad`)
+- `bridge_canary.js` — fires when a previously-unseen bridge channel suffix appears (regression alarm for upstream bridge changes)
+- `tool_preflight_policy.js` — predicate deciding whether a tool invocation is eligible for auto-approval when the toggle is on
+- `scheduled_task_gate.js` — independently gates `shouldAutoApprovePermission` for scheduled tasks
+- `startup_check.js` — runs once per `app.whenReady()`, confirms the load-bearing rails are present, logs a JSON line to `cowork-startup.log` (`runStartupCheck`, `defaultLogPath`)
+
+Anything failing a predicate falls back to a normal permission prompt.
+
 ### PKGBUILD Locale Fix
 The app reads locale files (`en-US.json`, etc.) from `process.resourcesPath` at startup,
 which resolves to the system electron's resources dir -- not inside the asar. The PKGBUILD
@@ -400,7 +423,7 @@ installs these JSON files to the electron resources directory.
 ## Build / Test
 
 ```bash
-# Run all tests (215+ tests, 18 files)
+# Run all tests (29 test files)
 node --test tests/node/current-path/*.test.cjs
 
 # Launch cowork
