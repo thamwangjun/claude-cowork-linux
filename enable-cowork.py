@@ -2,9 +2,12 @@
 """
 Patch Claude Desktop to enable Cowork (yukonSilver) on Linux.
 
-The bundled app checks process.platform in a platform-gate function (minified
-name changes per build — previously wj(), currently xPt()). This patch finds
-the function by its characteristic return shape and replaces it to
+The bundled app gates Cowork support in a platform-gate function whose minified
+name changes per build (wj -> xPt -> o3r) AND whose code shape has drifted: older
+builds read process.platform and compared !=="darwin"; the current build hardcodes
+the platform as a literal (const A="darwin") and gates on process.arch, the cowork
+bundle file map, the macOS version, and virtualization. This patch finds the
+function by its characteristic structure — not its name — and replaces it to
 unconditionally return {status:"supported"}.
 
 Usage:
@@ -19,6 +22,10 @@ import re
 
 # Known exact patterns per version (tried first for speed)
 KNOWN_PATTERNS = [
+    # current build — function o3r(): platform is now a hardcoded literal
+    # (const A="darwin"), gate begins with an arch check on process.arch.
+    ('function o3r(){var t;const A="darwin",e=process.arch;',
+     'o3r'),
     # v1.1.3963 — function xPt()
     ('function xPt(){const t=process.platform;if(t!=="darwin"&&t!=="win32")return{status:"unsupported"',
      'xPt'),
@@ -27,8 +34,21 @@ KNOWN_PATTERNS = [
      'wj'),
 ]
 
-# Regex fallback: matches any function whose body starts with a platform check
-# and returns {status:"unsupported"} for non-darwin platforms
+# Primary regex fallback (current bundle shape): the cowork gate no longer reads
+# process.platform. Its platform is a hardcoded literal `const <id>="darwin"`
+# immediately followed by `<id>=process.arch`, and it gates on
+# unsupportedCode:"unsupported_architecture". Anchor ONLY on this distinctive
+# header — find_function_bounds() then bounds the full body by brace counting.
+# This keys on stable STRUCTURE (the darwin-literal + process.arch shape), not on
+# the minified name, so it survives identifier drift between builds. Verified to
+# match exactly one function (the cowork gate) against the current macOS bundle.
+COWORK_GATE_RE = re.compile(
+    r'function (\w+)\(\)\{(?:var \w+;)?const \w+="darwin",\w+=process\.arch;'
+)
+
+# Legacy regex fallback (older bundle shape): a function whose body starts with a
+# process.platform check and returns {status:"unsupported"} for non-darwin. Kept
+# so this patch still works against pre-refactor builds.
 PLATFORM_GATE_RE = re.compile(
     r'function (\w+)\(\)\{'
     r'(?:const \w+=process\.platform;)?'
@@ -83,18 +103,22 @@ def patch_file(filepath):
                 func_name = name
                 break
 
-    # Regex fallback for unknown minified names
+    # Regex fallback for unknown minified names. Try the current bundle shape
+    # (darwin-literal + process.arch header) first, then the legacy
+    # process.platform shape. Both anchor on structure, not on the minified name.
     if not func_name:
-        match = PLATFORM_GATE_RE.search(content)
+        match = COWORK_GATE_RE.search(content) or PLATFORM_GATE_RE.search(content)
         if match:
             func_name = match.group(1)
             func_full = find_function_bounds(content, match.start())
 
     if not func_name or not func_full:
         print(f"ERROR: Platform-gate function not found in {filepath}")
-        print("  Searched for known patterns (xPt, wj) and regex fallback.")
-        print("  The minified function name may have changed — inspect index.js for")
-        print("  a function checking process.platform and returning {{status:\"unsupported\"}}.")
+        print("  Searched for known patterns (o3r, xPt, wj) and regex fallbacks")
+        print("  (current darwin-literal/process.arch shape and legacy process.platform shape).")
+        print("  The gate's minified name or code shape may have changed — inspect index.js for")
+        print("  the cowork support function returning {status:\"unsupported\"} with")
+        print("  unsupportedCode:\"unsupported_architecture\".")
         return False
 
     new_code = f'function {func_name}(){{return{{status:"supported"}}}}{PATCH_MARKER}'
