@@ -43,6 +43,36 @@ supporting orchestration (EIPC discovery, session persistence, process managemen
 - Session persistence between restarts: IMPLEMENTED (env var path fix 2026-02-13)
 - Resource path patching: IMPLEMENTED (regex-based, survives minifier changes as of 2026-03-06)
 
+## Phase 1 empirical findings (macOS gate)
+
+Recorded 2026-06-24 by the Phase 01 validation-first gate (plan 01-01) on a real
+macOS host (darwin 25.5.0, arm64). These constants unblock the downstream macOS-port
+plans (dirs.js, install pipeline) and are first-party verified, not assumed.
+
+- **D-06.1 launch gate: GO.** A fuse-flipped + repacked + re-signed (ad-hoc `codesign
+  --sign -`) + de-quarantined (`xattr -dr com.apple.quarantine`) copy of Claude.app at
+  `~/Applications/Claude.app` launches cleanly under the hardened runtime — confirmed by
+  the developer via both `open -a` AND Spotlight/Dock, with no "Claude is damaged" dialog
+  and no immediate crash. **The bundle-patching strategy is VIABLE; the D-07 fallback
+  (separately-installed electron binary loading our asar) is NOT needed.** The official
+  `/Applications/Claude.app` was never written to (D-01).
+- **PATH-03 session-dir literal: `local-agent-mode-sessions`** (kebab-case). This is the
+  on-disk LocalAgentMode session root the macOS asar constructs
+  (`join(app.getPath("userData"), "local-agent-mode-sessions")`), and it MATCHES the
+  existing Linux `dirs.js:105` constant — no change to that literal for the macOS branch.
+  The PascalCase `LocalAgentModeSessions` (527 hits) is the IPC handler namespace, not a
+  path; `claude-code-sessions` is a separate Claude Code scheduled-tasks tree.
+- **@electron/fuses pinned `^2.1.2`** (NOT the stale `^1.8.0`). Enum surface re-confirmed
+  on the installed 2.1.2: `FuseVersion.V1 = 1`,
+  `FuseV1Options.EnableEmbeddedAsarIntegrityValidation = 4`,
+  `FuseV1Options.OnlyLoadAppFromAsar = 5`. Both fuses are flipped DISABLED to allow a
+  repacked asar under the hardened runtime.
+- **enable-cowork.py dry-run: MATCHES / PATCHES (not a no-op).** Against the current macOS
+  `index.js`, the platform-gate function is minified to `qEr()`; the regex fallback matched
+  it and rewrote it to return `{status:"supported"}`, plus rewrote `getHostPlatform()` to
+  return `"darwin-x64"`. KEEP the `enable-cowork.py` step in the macOS install pipeline, and
+  re-verify the matched gate-function name on each Claude Desktop update.
+
 ## Key Files
 
 | File | Purpose | Modified by us? |
@@ -264,6 +294,18 @@ On macOS, the CLI runs inside a VM with a MITM proxy that intercepts ALL
 outbound HTTPS. The proxy transforms auth headers before forwarding to the API.
 On Linux there is no VM or proxy -- the CLI talks directly to api.anthropic.com
 and must authenticate via its own `CLAUDE_CODE_OAUTH_TOKEN` code path.
+
+### macOS asar confirms CLAUDE_CODE_OAUTH_TOKEN in vm.spawn() env (Phase 1 gate, PROC-02)
+
+Empirically verified 2026-06-24 against the live macOS `app.asar`: the macOS asar's
+`LocalAgentModeSessionManager` assembles `CLAUDE_CODE_OAUTH_TOKEN` into the `vm.spawn()`
+env-var object — **PRESENT**, the same mechanism Linux relies on. The token appears as an
+env-var KEY at `index.js:529` (the VM spawn site carrying `additionalMounts`), co-located
+with `USE_LOCAL_OAUTH` and `USE_STAGING_OAUTH`; the `LocalAgentModeSessionManager` class
+body is at `index.js:3048`. The token VALUE was never read or printed during inspection
+(auth invariant). This is a strong de-risk for Phase 2 auth: the macOS port can pass the
+token through the same `CLAUDE_CODE_OAUTH_TOKEN` env-var path as Linux, with no
+`ANTHROPIC_AUTH_TOKEN` injection.
 
 ## Debugging Guide
 
