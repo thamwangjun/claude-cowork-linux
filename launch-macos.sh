@@ -188,8 +188,18 @@ launch_electron() {
     # Direct invocation of the patched bundle's own binary — still zero Linux
     # flags. Detach so the terminal returns.
     "$COPY_MACOS_BINARY" &
+    # WR-05: capture the PID BEFORE disown removes the job from the table, so the
+    # reported PID is never stale/empty even if disown moves later.
+    local pid=$!
     disown
-    log_success "Launched $COPY_MACOS_BINARY (PID $!)"
+    # WR-05: short liveness poll — a damaged bundle can die immediately on spawn;
+    # without this the script would print "Launched" regardless. `kill -0`
+    # probes liveness without sending a signal.
+    sleep 1
+    if ! kill -0 "$pid" 2>/dev/null; then
+        die "Bundled binary exited immediately (PID $pid) — the copy at $COPY_APP may be damaged; re-run install-macos.sh"
+    fi
+    log_success "Launched $COPY_MACOS_BINARY (PID $pid)"
 }
 
 # ============================================================
