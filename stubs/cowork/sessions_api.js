@@ -86,9 +86,42 @@ function parseJsonResponseBody(responseBody) {
   return JSON.parse(responseBody);
 }
 
+function escapeCurlConfigValue(value) {
+  // curl --config (-K) parses `header = "..."` lines; values are
+  // double-quoted, so backslashes and embedded double-quotes must be escaped.
+  // CRLF is already rejected upstream by buildAuthHeaders, but escape defensively.
+  return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function buildCurlConfig(request) {
+  // WR-01: Build a curl config (read via `--config -` on stdin) carrying ALL
+  // request headers — including the Authorization/Cookie auth token — so the
+  // token NEVER appears in curl's argv (and therefore never in `ps -ef` /
+  // /proc/<pid>/cmdline). This preserves the FD-read hardening's intent: the
+  // token stays off process listings end-to-end.
+  const lines = ['header = "Accept: application/json"'];
+
+  for (const [headerName, headerValue] of Object.entries(request.headers || {})) {
+    if (typeof headerValue !== 'string' || !headerValue.length) {
+      continue;
+    }
+    lines.push('header = "' + escapeCurlConfigValue(headerName + ': ' + headerValue) + '"');
+  }
+
+  if (request.body !== null && request.body !== undefined) {
+    lines.push('header = "Content-Type: application/json"');
+  }
+
+  // Trailing newline so the last directive is parsed cleanly.
+  return lines.join('\n') + '\n';
+}
+
 function buildCurlRequestArgs(request) {
   // Build curl command-line arguments for HTTP request.
-  // Sets timeouts, HTTP method, headers, and request body.
+  // Sets timeouts and HTTP method. Headers (including the auth token) are NOT
+  // placed here — they are delivered out-of-band via `--config -` (stdin) so
+  // they never hit argv (WR-01). The request body is the API payload (not a
+  // credential) and stays in argv to keep stdin free for the config.
   const args = [
     '-sS',
     '--connect-timeout',
@@ -97,21 +130,13 @@ function buildCurlRequestArgs(request) {
     String(CURL_MAX_TIME_SECONDS),
     '-X',
     request.method,
-    '-H',
-    'Accept: application/json',
+    // Read headers from stdin so the auth token stays off the command line.
+    '--config',
+    '-',
   ];
-
-  // Add custom headers
-  for (const [headerName, headerValue] of Object.entries(request.headers || {})) {
-    if (typeof headerValue !== 'string' || !headerValue.length) {
-      continue;
-    }
-    args.push('-H', headerName + ': ' + headerValue);
-  }
 
   // Add request body if present
   if (request.body !== null && request.body !== undefined) {
-    args.push('-H', 'Content-Type: application/json');
     args.push('--data-binary', request.body);
   }
 
@@ -124,8 +149,11 @@ function buildCurlRequestArgs(request) {
 function defaultRequestSync(request) {
   // Execute HTTP request using curl and parse response.
   // Curl output format: <body>\n<status_code>
+  // Headers (incl. auth token) are piped via stdin as a curl --config payload
+  // so the token never appears in the process command line (WR-01).
   const stdout = execFileSync('curl', buildCurlRequestArgs(request), {
     encoding: 'utf8',
+    input: buildCurlConfig(request),
     timeout: (CURL_MAX_TIME_SECONDS + 2) * 1000,
   });
   
@@ -600,6 +628,7 @@ module.exports = {
   CURL_CONNECT_TIMEOUT_SECONDS,
   CURL_MAX_TIME_SECONDS,
   buildAuthHeaders,
+  buildCurlConfig,
   buildCurlRequestArgs,
   createSessionsApi,
   readAuthTokenFromFileDescriptor,
