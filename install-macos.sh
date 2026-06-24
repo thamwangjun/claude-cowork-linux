@@ -177,6 +177,129 @@ flip_fuses() {
 }
 
 # ============================================================
+# Step 3: extract the copy's app.asar -> macos-app-extracted/
+# ============================================================
+#
+# Distinct dir from the Linux linux-app-extracted/; gitignored (see .gitignore).
+
+extract_asar() {
+    log_info "Extracting app.asar -> $EXTRACT_DIR ..."
+    [[ -f "$COPY_ASAR" ]] || die "app.asar not found at $COPY_ASAR"
+    # Fresh extract: remove any stale tree first.
+    if [[ -d "$EXTRACT_DIR" ]]; then
+        rm -rf "$EXTRACT_DIR"
+    fi
+    "${ASAR_CMD[@]}" extract "$COPY_ASAR" "$EXTRACT_DIR" || die "asar extract failed"
+    [[ -d "$EXTRACT_DIR/.vite/build" ]] || die "Extracted tree missing .vite/build (unexpected asar layout)"
+    log_success "Extracted to macos-app-extracted/"
+}
+
+# ============================================================
+# Step 4: bake the platform-branched stubs into the extracted tree
+# ============================================================
+#
+# Mirrors install.sh's stub-copy logic (install.sh:491-530). Bakes the
+# plan-01-02 darwin-branched stubs (dirs.js, asar_adapter.js, sessions_api.js,
+# frame-fix-wrapper.js) plus the Swift/native stubs and frame-fix entry. This
+# is patch category 2 of 2 (stub replacement).
+
+bake_stubs() {
+    log_info "Baking stubs into the extracted tree (stub-replacement patch)..."
+
+    local swift_src="$SCRIPT_DIR/stubs/@ant/claude-swift/js/index.js"
+    local native_src="$SCRIPT_DIR/stubs/@ant/claude-native/index.js"
+    [[ -f "$swift_src" ]] || die "Swift stub not found: $swift_src"
+    [[ -f "$native_src" ]] || die "Native stub not found: $native_src"
+
+    mkdir -p "$EXTRACT_DIR/node_modules/@ant/claude-swift/js"
+    mkdir -p "$EXTRACT_DIR/node_modules/@ant/claude-native"
+    cp "$swift_src" "$EXTRACT_DIR/node_modules/@ant/claude-swift/js/index.js"
+    cp "$native_src" "$EXTRACT_DIR/node_modules/@ant/claude-native/index.js"
+
+    # frame-fix wrapper + entry (frame-fix-wrapper.js carries the plan-01-02
+    # shouldRunLinuxCompensations() darwin gates).
+    for f in frame-fix-wrapper.js frame-fix-entry.js; do
+        [[ -f "$SCRIPT_DIR/stubs/frame-fix/$f" ]] || die "frame-fix stub not found: $f"
+        cp "$SCRIPT_DIR/stubs/frame-fix/$f" "$EXTRACT_DIR/$f"
+    done
+
+    # cowork orchestration modules — includes the plan-01-02 platform-branched
+    # dirs.js / asar_adapter.js / sessions_api.js.
+    [[ -d "$SCRIPT_DIR/stubs/cowork" ]] || die "cowork stub dir not found: $SCRIPT_DIR/stubs/cowork"
+    mkdir -p "$EXTRACT_DIR/cowork"
+    cp -f "$SCRIPT_DIR"/stubs/cowork/*.js "$EXTRACT_DIR/cowork/"
+
+    log_success "Stubs baked (swift, native, frame-fix, cowork/*.js)"
+}
+
+# ============================================================
+# Step 5: apply EXACTLY 2 of 4 patch categories (INST-02)
+# ============================================================
+#
+# APPLIED on macOS:
+#   (a) entry-point redirect  -> package.json "main" = frame-fix-entry.js
+#   (b) stub replacement      -> done in bake_stubs() above
+#
+# SKIPPED on macOS (INST-02): the titlebar patch and the resource-path patch.
+# Plan 01-01 / STACK.md verified neither target string exists in the macOS
+# index.pre.js, and macOS uses native Cocoa window chrome + an in-asar resources
+# tree, so the Linux-only sed rewrites (install.sh:609-626) do not apply here.
+# They are intentionally NOT present in this script — see the SKIPPED notes.
+
+apply_patches() {
+    log_info "Applying patches (entry-point redirect; INST-02 — 2 of 4 categories)..."
+
+    # (a) Entry-point redirect: same transform as install.sh:601-606, but on the
+    #     macOS-extracted package.json.
+    local pkg_json="$EXTRACT_DIR/package.json"
+    [[ -f "$pkg_json" ]] || die "package.json not found at $pkg_json"
+    if grep -q '"main":.*index\.pre\.js"' "$pkg_json"; then
+        log_info "  entry-point: main -> frame-fix-entry.js"
+        # macOS sed needs an explicit backup suffix arg with -i; use '' for none.
+        sed -i '' 's|"main":.*"\.vite/build/index\.pre\.js"|"main": "frame-fix-entry.js"|' "$pkg_json"
+    else
+        log_info "  entry-point: already redirected or pattern absent — leaving as-is"
+    fi
+
+    # enable-cowork.py: plan 01-01 confirmed it MATCHES/PATCHES the macOS build
+    # (gate fn minified to qEr(); regex fallback matched). Keep the step live.
+    local index_js="$EXTRACT_DIR/.vite/build/index.js"
+    local patch_script="$SCRIPT_DIR/enable-cowork.py"
+    if [[ -f "$patch_script" && -f "$index_js" ]]; then
+        log_info "  cowork gate: running enable-cowork.py (01-01: patches on macOS, not a no-op)"
+        if python3 "$patch_script" "$index_js"; then
+            log_success "  cowork gate patched"
+        else
+            log_warn "  enable-cowork.py returned non-zero (may already be applied) — continuing"
+        fi
+    else
+        log_warn "  enable-cowork.py or index.js not found — skipping cowork gate patch"
+    fi
+
+    # (b) stub replacement already applied in bake_stubs().
+
+    # SKIPPED — titlebar patch (install.sh:609-613): NOT applied on macOS (INST-02).
+    #   macOS keeps its native titlebar; the titleBarOverlay/trafficLightPosition
+    #   strings are not present in the macOS index.pre.js.
+    # SKIPPED — resource-path patch (install.sh:619-626): NOT applied on macOS
+    #   (INST-02). process.resourcesPath resolves correctly inside the signed
+    #   .app on macOS; the Linux system-electron rewrite does not apply.
+
+    log_success "Patches applied (entry-point + stubs); titlebar + resource-path SKIPPED per INST-02"
+}
+
+# ============================================================
+# Step 6: repack the extracted tree back into app.asar
+# ============================================================
+
+repack_asar() {
+    log_info "Repacking app.asar from macos-app-extracted/ ..."
+    "${ASAR_CMD[@]}" pack "$EXTRACT_DIR" "$COPY_ASAR" || die "asar pack failed"
+    [[ -f "$COPY_ASAR" ]] || die "Repacked app.asar missing at $COPY_ASAR"
+    log_success "Repacked $COPY_ASAR"
+}
+
+# ============================================================
 # Main
 # ============================================================
 
@@ -202,6 +325,18 @@ main() {
     echo ""
 
     flip_fuses
+    echo ""
+
+    extract_asar
+    echo ""
+
+    bake_stubs
+    echo ""
+
+    apply_patches
+    echo ""
+
+    repack_asar
     echo ""
 }
 
