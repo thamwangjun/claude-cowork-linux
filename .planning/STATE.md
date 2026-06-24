@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-stopped_at: Phase 2 context gathered
-last_updated: "2026-06-24T13:54:32.559Z"
-last_activity: 2026-06-24 -- Completed plan 01-03 (install-macos.sh pipeline)
+status: verifying
+stopped_at: Completed 02-01-PLAN.md — Tasks 1 & 2 done, Task 3 checkpoint pending human live gate
+last_updated: "2026-06-24T14:05:45.037Z"
+last_activity: 2026-06-24 -- Phase 02 execution started
 progress:
   total_phases: 3
-  completed_phases: 1
-  total_plans: 4
-  completed_plans: 4
-  percent: 33
+  completed_phases: 2
+  total_plans: 5
+  completed_plans: 5
+  percent: 67
 ---
 
 # Project State
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-04-15)
 
 **Core value:** Cowork works on the host OS by replacing the Swift native addon with a JS stub that spawns Claude Code CLI directly — no VM, no proxy, no macOS-only constraint.
-**Current focus:** Phase 01 — install-foundation
+**Current focus:** Phase 02 — first-message
 
 ## Current Position
 
-Phase: 01 (install-foundation) — EXECUTING
-Plan: 4 of 4
-Status: Ready to execute
-Last activity: 2026-06-24 -- Completed plan 01-03 (install-macos.sh pipeline)
+Phase: 02 (first-message) — EXECUTING
+Plan: 1 of 1
+Status: Phase complete — ready for verification
+Last activity: 2026-06-24 -- Phase 02 execution started
 
 Progress: [██░░░░░░░░] 25%
 
@@ -56,6 +56,7 @@ Progress: [██░░░░░░░░] 25%
 | Phase 01 P02 | 17min | 3 tasks | 11 files |
 | Phase 01 P03 | 4min | 3 tasks | 1 file |
 | Phase 01 P04 | 25min | 2 tasks | 1 files |
+| Phase 02 P01 | 4min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -76,6 +77,9 @@ Recent decisions affecting current work:
 - [Phase ?]: 01-03: exactly 2 patch categories on macOS (entry-point + stubs); titlebar + resource-path SKIPPED (INST-02); enable-cowork.py kept live; fuse target Contents/MacOS/Claude
 - [Phase ?]: 01-03: repack+seal wired as one unit so hash->re-sign->de-quarantine always follows an asar change (Pitfall 2); identifier preservation asserted (Pitfall 12)
 - [Phase ?]: 01-04: launch acceptance ACCEPT — all 6 Phase 1 criteria confirmed live on macOS; phase-completing gate is GO
+- [Phase ?]: D-01: macOS binary candidates ordered Homebrew-first — /opt/homebrew before /usr/local for Apple Silicon priority
+- [Phase ?]: D-07: NO_MITM_PROXY = true is documentation only; patchBridgeForwardEvent IIFE unconditional on both macOS and Linux
+- [Phase ?]: D-08: global.__coworkRealPlatform propagated from frame-fix-wrapper.js to late-loaded stubs claude-swift and claude-native
 
 ### Pending Todos
 
@@ -89,6 +93,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-06-24T13:32:16.405Z
-Stopped at: Phase 2 context gathered
-Resume file: .planning/phases/02-first-message/02-CONTEXT.md
+Last session: 2026-06-24T14:05:45.033Z
+Stopped at: Completed 02-01-PLAN.md — Tasks 1 & 2 done, Task 3 checkpoint pending human live gate
+Resume file: .planning/phases/02-first-message/02-01-SUMMARY.md

@@ -24,15 +24,15 @@ Requirements for the macOS native port. All map to roadmap phases.
 
 ### Process & Auth
 
-- [ ] **PROC-01**: `resolveClaudeBinaryPath()` includes macOS Homebrew candidates: `/opt/homebrew/bin/claude` (Apple Silicon) and `/usr/local/bin/claude` (Intel) — Dock-launched Electron does not inherit shell PATH
-- [ ] **PROC-02**: `CLAUDE_CODE_OAUTH_TOKEN` presence in macOS `vm.spawn()` env vars is verified on first test run and auth flow documented in `CLAUDE.md`
-- [ ] **PROC-03**: `enable-cowork.py` patch applied to macOS asar during install (verified to activate Cowork, or confirmed no-op if macOS already returns supported)
+- [x] **PROC-01**: `resolveClaudeBinaryPath()` includes macOS Homebrew candidates: `/opt/homebrew/bin/claude` (Apple Silicon) and `/usr/local/bin/claude` (Intel) — Dock-launched Electron does not inherit shell PATH
+- [x] **PROC-02**: `CLAUDE_CODE_OAUTH_TOKEN` presence in macOS `vm.spawn()` env vars is verified on first test run and auth flow documented in `CLAUDE.md`
+- [x] **PROC-03**: `enable-cowork.py` patch applied to macOS asar during install (verified to activate Cowork, or confirmed no-op if macOS already returns supported)
 
 ### Platform Compatibility
 
 - [x] **PLAT-01**: `frame-fix-wrapper.js` guards TMPDIR fix, disclaimer binary creation, graceful-quit-on-close, and global shortcut default behind `REAL_PLATFORM === 'linux'`
-- [ ] **PLAT-02**: `frame-fix-wrapper.js` bridge `forwardEvent` platform check replaced with semantic `NO_MITM_PROXY` flag so CLI responses are not silently dropped on macOS
-- [ ] **PLAT-03**: `claude-native/index.js` uses `open` on darwin instead of `xdg-open` for auth URL opening and file reveal
+- [x] **PLAT-02**: `frame-fix-wrapper.js` bridge `forwardEvent` platform check replaced with semantic `NO_MITM_PROXY` flag so CLI responses are not silently dropped on macOS
+- [x] **PLAT-03**: `claude-native/index.js` uses `open` on darwin instead of `xdg-open` for auth URL opening and file reveal
 - [x] **PLAT-04**: `sessions_api.js` `/proc/self/fd` usage guarded behind Linux platform check to avoid ENOENT crashes on macOS
 
 ### Feature Parity
@@ -78,12 +78,12 @@ Deferred. Tracked but not in current roadmap.
 | PATH-01 | Phase 1 | Complete |
 | PATH-02 | Phase 1 | Complete |
 | PATH-03 | Phase 1 | Complete |
-| PROC-01 | Phase 2 | Pending |
-| PROC-02 | Phase 2 | Pending |
-| PROC-03 | Phase 2 | Pending |
+| PROC-01 | Phase 2 | Complete |
+| PROC-02 | Phase 2 | Complete |
+| PROC-03 | Phase 2 | Complete |
 | PLAT-01 | Phase 1 | Complete |
-| PLAT-02 | Phase 2 | Pending |
-| PLAT-03 | Phase 2 | Pending |
+| PLAT-02 | Phase 2 | Complete |
+| PLAT-03 | Phase 2 | Complete |
 | PLAT-04 | Phase 1 | Complete |
 | FEAT-01 | Phase 3 | Pending |
 | FEAT-02 | Phase 3 | Pending |

@@ -14,7 +14,7 @@ Port the existing Linux Cowork layer to macOS native by adapting the JS-stub-rep
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Install & Foundation** - App launches on macOS with Electron fuses disabled, asar patched, paths correct, and no Linux-specific crashes (completed 2026-06-24)
-- [ ] **Phase 2: First Message** - Cowork session sends a message and receives a CLI response on macOS
+- [x] **Phase 2: First Message** - Cowork session sends a message and receives a CLI response on macOS (completed 2026-06-24)
 - [ ] **Phase 3: Parity** - macOS behaviors match Linux parity — sessions persist across restarts, native file reveal, real system theme, global config symlinks
 
 ## Phase Details
@@ -65,7 +65,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 1**
 
-  - [ ] 02-01-PLAN.md — Wave 0 tests + three stub changes (binary candidates, URL opener, NO_MITM_PROXY) + live first-message empirical gate
+  - [x] 02-01-PLAN.md — Wave 0 tests + three stub changes (binary candidates, URL opener, NO_MITM_PROXY) + live first-message empirical gate
 
 ### Phase 3: Parity
 
@@ -90,5 +90,5 @@ Phases execute in numeric order: 1 → 2 → 3
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Install & Foundation | 4/4 | Complete   | 2026-06-24 |
-| 2. First Message | 0/1 | Not started | - |
+| 2. First Message | 1/1 | Complete   | 2026-06-24 |
 | 3. Parity | 0/TBD | Not started | - |
