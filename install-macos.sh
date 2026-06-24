@@ -300,6 +300,68 @@ repack_asar() {
 }
 
 # ============================================================
+# Step 7-9: SEAL the bundle  (Pitfall 2 — run after EVERY repack)
+# ============================================================
+#
+# These three steps form one indivisible sealing unit and MUST run immediately
+# after any asar repack (Step 6). Skipping any one of them produces a Gatekeeper
+# "Claude is damaged" dialog or an integrity-check launch crash:
+#
+#   Step 7  recompute SHA256(app.asar) -> Info.plist ElectronAsarIntegrity hash
+#           (INST-03; required because the repack changed the asar bytes)
+#   Step 8  codesign --force --deep --sign -   (INST-04; ad-hoc, PRESERVES the
+#           bundle identifier so the Keychain safeStorage OAuth entry still
+#           resolves — Pitfall 12) then --verify --deep --strict
+#   Step 9  xattr -dr com.apple.quarantine     (INST-05)
+#
+# Keeping all three inside one function makes the "after every repack" invariant
+# structural: repack_asar() is always followed by seal_bundle().
+
+seal_bundle() {
+    log_info "Sealing bundle (hash -> re-sign -> de-quarantine; after every repack — Pitfall 2)..."
+
+    # --- Step 7: Info.plist integrity hash (INST-03) ---
+    local hash
+    hash=$(shasum -a 256 "$COPY_ASAR" | awk '{print $1}')
+    [[ -n "$hash" ]] || die "Failed to compute SHA256 of $COPY_ASAR"
+    log_info "  app.asar sha256: $hash"
+    # PlistBuddy handles the slash-containing nested key and binary plists safely
+    # (A3 — keypath :ElectronAsarIntegrity:Resources/app.asar:hash). We do NOT
+    # hand-edit the (possibly binary) plist with sed.
+    /usr/libexec/PlistBuddy \
+        -c "Set :ElectronAsarIntegrity:Resources/app.asar:hash $hash" \
+        "$COPY_INFO_PLIST" \
+        || die "PlistBuddy failed to set ElectronAsarIntegrity hash"
+    log_success "  Info.plist ElectronAsarIntegrity hash updated (INST-03)"
+
+    # --- Step 8: ad-hoc re-sign, preserving identifier (INST-04, Pitfall 12) ---
+    # Capture the official bundle's identifier first so we can assert it is
+    # unchanged after the ad-hoc sign.
+    local official_id
+    official_id=$(codesign -dv "$OFFICIAL_APP" 2>&1 | sed -n 's/^Identifier=//p')
+    log_info "  ad-hoc re-sign (codesign --force --deep --sign -)"
+    codesign --force --deep --sign - "$COPY_APP" || die "codesign re-sign failed"
+    codesign --verify --deep --strict "$COPY_APP" || die "codesign --verify --deep --strict failed (bundle invalid)"
+    local copy_id
+    copy_id=$(codesign -dv "$COPY_APP" 2>&1 | sed -n 's/^Identifier=//p')
+    if [[ -n "$official_id" && "$copy_id" != "$official_id" ]]; then
+        die "Bundle identifier changed during re-sign ($official_id -> $copy_id) — Keychain OAuth would break (Pitfall 12)"
+    fi
+    log_success "  re-signed; identifier preserved ($copy_id) (INST-04, Pitfall 12)"
+
+    # --- Step 9: strip quarantine (INST-05) ---
+    log_info "  xattr -dr com.apple.quarantine"
+    xattr -dr com.apple.quarantine "$COPY_APP" || die "xattr de-quarantine failed"
+    # Verify no quarantine attr remains anywhere in the bundle.
+    if xattr -r "$COPY_APP" 2>/dev/null | grep -q "com.apple.quarantine"; then
+        die "com.apple.quarantine still present after xattr -dr"
+    fi
+    log_success "  com.apple.quarantine removed (INST-05)"
+
+    log_success "Bundle sealed"
+}
+
+# ============================================================
 # Main
 # ============================================================
 
@@ -336,7 +398,20 @@ main() {
     apply_patches
     echo ""
 
+    # repack + seal are a unit: every repack MUST be followed by the seal
+    # (hash -> re-sign -> de-quarantine) or Gatekeeper rejects the bundle.
     repack_asar
+    seal_bundle
+    echo ""
+
+    echo "=========================================="
+    echo -e "${GREEN} macOS install complete!${NC}"
+    echo "=========================================="
+    echo ""
+    echo "Patched bundle: $COPY_APP"
+    echo "  (the official $OFFICIAL_APP was never modified — D-01)"
+    echo ""
+    echo "Launch it with: open -a \"$COPY_APP\""
     echo ""
 }
 
