@@ -67,6 +67,127 @@ function loadFrameFixHelpers(overrides) {
   return context;
 }
 
+// CR-01 / PLAT-01: extract ONLY the top-of-file IIFE block that rewrites
+// process.resourcesPath, and run it in a vm with a fake `process` whose
+// `platform` we control. The block is the leading `if (process.platform ===
+// 'linux') { ... }`, stably bounded by the resourcesPath-rewrite gate at the
+// start and the systemPreferences patch comment that follows it.
+function runTopResourcesPathBlock(platform, options) {
+  options = options || {};
+  const wrapperPath = path.join(__dirname, '..', '..', '..', 'stubs', 'frame-fix', 'frame-fix-wrapper.js');
+  const source = fs.readFileSync(wrapperPath, 'utf8');
+  const blockStart = source.indexOf("if (process.platform === 'linux') {");
+  const blockEnd = source.indexOf('// Patch macOS-only systemPreferences methods');
+  if (blockStart === -1 || blockEnd === -1 || blockEnd <= blockStart) {
+    throw new Error('Failed to locate top resourcesPath IIFE block in ' + wrapperPath);
+  }
+  const blockSource = source.slice(blockStart, blockEnd);
+
+  const fakeProcess = {
+    platform,
+    resourcesPath: options.resourcesPath || '/Applications/Claude.app/Contents/Resources',
+    env: options.env || {},
+  };
+
+  const fakeFs = {
+    statSyncCalls: [],
+    statSync(p) {
+      this.statSyncCalls.push(p);
+      if (options.systemDisclaimerUid !== undefined) {
+        return { uid: options.systemDisclaimerUid };
+      }
+      const err = new Error('ENOENT');
+      err.code = 'ENOENT';
+      throw err;
+    },
+  };
+
+  const fakePath = require('path').posix;
+  const fakeOs = {
+    homedir: () => options.homedir || '/home/tester',
+  };
+
+  let definePropertyCalls = 0;
+  const realDefineProperty = Object.defineProperty;
+  Object.defineProperty = function(target, prop, descriptor) {
+    if (target === fakeProcess && prop === 'resourcesPath') {
+      definePropertyCalls += 1;
+    }
+    return realDefineProperty.call(Object, target, prop, descriptor);
+  };
+
+  const context = {
+    process: fakeProcess,
+    Object,
+    require(request) {
+      if (request === 'fs') return fakeFs;
+      if (request === 'path') return fakePath;
+      if (request === 'os') return fakeOs;
+      throw new Error('Unexpected require: ' + request);
+    },
+  };
+
+  try {
+    vm.createContext(context);
+    vm.runInContext(blockSource, context, { filename: 'frame-fix-wrapper.js (top IIFE)' });
+  } finally {
+    Object.defineProperty = realDefineProperty;
+  }
+
+  return {
+    resourcesPath: fakeProcess.resourcesPath,
+    definePropertyCalls,
+    statSyncCalls: fakeFs.statSyncCalls,
+  };
+}
+
+test('top IIFE does NOT rewrite process.resourcesPath on darwin (CR-01 regression guard)', () => {
+  const nativeResourcesPath = '/Applications/Claude.app/Contents/Resources';
+  const result = runTopResourcesPathBlock('darwin', {
+    resourcesPath: nativeResourcesPath,
+  });
+  // The whole rewrite block is gated behind `process.platform === 'linux'`. On
+  // darwin it must be a no-op: the native signed-bundle resourcesPath is kept,
+  // and Object.defineProperty is never invoked on process.resourcesPath.
+  assert.equal(result.resourcesPath, nativeResourcesPath);
+  assert.equal(result.definePropertyCalls, 0);
+  assert.deepEqual(result.statSyncCalls, []);
+});
+
+test('top IIFE DOES rewrite process.resourcesPath to XDG cowork-resources on linux (proves the guard is meaningful)', () => {
+  const result = runTopResourcesPathBlock('linux', {
+    resourcesPath: '/usr/lib/electron/resources',
+    homedir: '/home/tester',
+    env: {},
+  });
+  // No system disclaimer (statSync throws ENOENT), so the rewrite fires and
+  // points resourcesPath at the XDG cowork-resources dir. This proves the test
+  // harness actually exercises the rewrite path the darwin case must skip.
+  assert.equal(result.resourcesPath, '/home/tester/.config/Claude/cowork-resources');
+  assert.equal(result.definePropertyCalls, 1);
+});
+
+test('top IIFE honors XDG_CONFIG_HOME when rewriting resourcesPath on linux', () => {
+  const result = runTopResourcesPathBlock('linux', {
+    resourcesPath: '/usr/lib/electron/resources',
+    env: { XDG_CONFIG_HOME: '/custom/xdg' },
+  });
+  assert.equal(result.resourcesPath, '/custom/xdg/Claude/cowork-resources');
+  assert.equal(result.definePropertyCalls, 1);
+});
+
+test('top IIFE skips the rewrite on linux when a root-owned system disclaimer is present', () => {
+  const nativeResourcesPath = '/opt/claude/resources';
+  const result = runTopResourcesPathBlock('linux', {
+    resourcesPath: nativeResourcesPath,
+    systemDisclaimerUid: 0,
+  });
+  // A root-owned (uid===0) system disclaimer means the packaged resources are
+  // already in place; the XDG rewrite must NOT clobber them.
+  assert.equal(result.resourcesPath, nativeResourcesPath);
+  assert.equal(result.definePropertyCalls, 0);
+});
+
 test('shouldRunLinuxCompensations gates the four Linux-only blocks on captured platform (PLAT-01)', () => {
   const helpers = loadFrameFixHelpers();
   // Linux: all four compensation blocks (global-shortcut default, TMPDIR/VM
