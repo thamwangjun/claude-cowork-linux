@@ -61,7 +61,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. `CLAUDE_CODE_OAUTH_TOKEN` presence in macOS `vm.spawn()` env vars is empirically confirmed and documented in `CLAUDE.md`
   5. `open` is used (not `xdg-open`) when the app needs to open a URL on macOS
 
-**Plans**: TBD
+**Plans**: 1 plan
+
+**Wave 1**
+
+  - [ ] 02-01-PLAN.md — Wave 0 tests + three stub changes (binary candidates, URL opener, NO_MITM_PROXY) + live first-message empirical gate
 
 ### Phase 3: Parity
 
@@ -86,5 +90,5 @@ Phases execute in numeric order: 1 → 2 → 3
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Install & Foundation | 4/4 | Complete   | 2026-06-24 |
-| 2. First Message | 0/TBD | Not started | - |
+| 2. First Message | 0/1 | Not started | - |
 | 3. Parity | 0/TBD | Not started | - |
