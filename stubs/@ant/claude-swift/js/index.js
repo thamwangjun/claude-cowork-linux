@@ -1199,6 +1199,29 @@ class SwiftAddonStub extends EventEmitter {
           return { success: true };
         } catch {}
 
+        // On macOS, satisfy installSdk() by symlinking the existing claude binary
+        // (Homebrew or PATH-resolved) into the expected versioned path. The asar
+        // calls installSdk() before spawn() and blocks on success; downloading a
+        // linux-arm64 binary + zstd decompression is wrong on darwin.
+        if (REAL_PLATFORM === 'darwin') {
+          const resolvedBin = resolveClaudeBinaryPath();
+          if (resolvedBin && resolvedBin !== 'claude') {
+            try {
+              fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+              try { fs.unlinkSync(targetBin); } catch {}
+              fs.symlinkSync(resolvedBin, targetBin);
+              fs.writeFileSync(path.join(targetDir, '.verified'), '');
+              trace('vm.installSdk() macOS: symlinked ' + resolvedBin + ' -> ' + targetBin);
+              return { success: true };
+            } catch (e) {
+              trace('vm.installSdk() macOS: symlink failed: ' + e.message);
+              return { success: false, error: e.message };
+            }
+          }
+          trace('vm.installSdk() macOS: no local claude binary found, cannot satisfy installSdk');
+          return { success: false, error: 'No claude binary found at known macOS paths. Install claude via: brew install claude' };
+        }
+
         const arch = os.arch() === 'arm64' ? 'linux-arm64' : 'linux-x64';
         const url = 'https://downloads.claude.ai/claude-code-releases/' + encodeURIComponent(version) + '/' + arch + '/claude.zst';
         console.log('[claude-swift] Downloading SDK binary from ' + url);
