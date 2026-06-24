@@ -113,7 +113,7 @@ class AuthRequest extends EventEmitter {
   }
 
   start(url, _callbackUrl) {
-    // SECURITY: Validate URL is an Anthropic OAuth origin before opening
+
     const ALLOWED_AUTH_ORIGINS = [
       'https://claude.ai', 'https://auth.anthropic.com',
       'https://accounts.anthropic.com', 'https://console.anthropic.com',
@@ -129,7 +129,7 @@ class AuthRequest extends EventEmitter {
       return;
     }
 
-    // SECURITY: Use execFile (not exec) to prevent command injection
+
     const { execFile } = require('child_process');
     execFile('xdg-open', [url], (err) => {
       if (err) console.error('[claude-native] Failed to open browser:', err.message);
@@ -195,13 +195,13 @@ const nativeStub = {
     spawn('xdg-open', [revealDir], { detached: true, stdio: 'ignore' });
   },
 
-  // Accessibility
-  isAccessibilityEnabled: () => true,
-  requestAccessibilityPermission: () => Promise.resolve(true),
+  // Accessibility — deny by default (Linux has no TCC prompt)
+  isAccessibilityEnabled: () => false,
+  requestAccessibilityPermission: () => Promise.resolve(false),
 
-  // Screen capture
-  hasScreenCapturePermission: () => true,
-  requestScreenCapturePermission: () => Promise.resolve(true),
+  // Screen capture — deny by default (Linux has no TCC prompt)
+  hasScreenCapturePermission: () => false,
+  requestScreenCapturePermission: () => Promise.resolve(false),
 };
 
 // ============================================================

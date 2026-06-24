@@ -28,6 +28,27 @@ const {
 const _verbose = process.env.CLAUDE_COWORK_VERBOSE === '1';
 function vlog(msg) { if (_verbose) console.log(msg); }
 
+const _homeDir = require('os').homedir();
+const _allowedFsRoots = [_homeDir, '/tmp'];
+
+function isPathWithinAllowedRoots(filePath) {
+  // Reject non-absolute up front: path.resolve would fall back to process.cwd()
+  // and make the policy depend on runtime working directory.
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) {
+    return false;
+  }
+  let resolved;
+  try {
+    resolved = fs.realpathSync(filePath);
+  } catch (_) {
+    // File may not exist yet (for open/show); the input is already absolute
+    resolved = path.normalize(filePath);
+  }
+  return _allowedFsRoots.some(root =>
+    resolved === root || resolved.startsWith(root + path.sep)
+  );
+}
+
 function getMimeType(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   const MIME_MAP = {
@@ -108,12 +129,16 @@ let _resolvedTerminal = undefined;
 function resolveTerminal() {
   if (_resolvedTerminal !== undefined) return _resolvedTerminal;
   // 1. Respect $TERMINAL env var (user's explicit preference)
+  const SAFE_BIN_DIRS = ['/usr/bin/', '/usr/local/bin/', '/usr/lib/', '/snap/bin/'];
   const envTerm = process.env.TERMINAL;
   if (envTerm) {
     try {
-      execFileSync('which', [envTerm], { stdio: 'ignore' });
-      _resolvedTerminal = { bin: envTerm, spawn: ['-e'] };
-      return _resolvedTerminal;
+      const resolvedPath = execFileSync('which', [envTerm], { encoding: 'utf-8', timeout: 3000, stdio: ['pipe', 'pipe', 'ignore'] }).trim();
+      if (resolvedPath && SAFE_BIN_DIRS.some(d => resolvedPath.startsWith(d))) {
+        _resolvedTerminal = { bin: resolvedPath, spawn: ['-e'] };
+        return _resolvedTerminal;
+      }
+      console.warn('[Cowork] $TERMINAL resolved outside system dirs, ignoring:', resolvedPath);
     } catch (_) {}
   }
   // 2. xdg-terminal-exec (proposed XDG Default Terminal Spec)
@@ -191,16 +216,13 @@ function whichApplicationForFile(filename) {
 // _$_Namespace_$_Method pattern regardless of UUID prefix.
 
 function createOverrideRegistry(getProcessState) {
-  // Mutable state shared across handler closures
-  const bridgeState = { enabled: false };
-
   return {
     // ClaudeCode — Code tab readiness
     'ClaudeCode_$_getStatus': async () => 'ready',
     'ClaudeCode_$_prepare': async () => ({ ...CLAUDE_CODE_PREPARE }),
     'ClaudeCode_$_checkGitAvailable': async () => ({ available: true }),
 
-    // ComputerUseTcc — Linux has no TCC, report granted
+    // ComputerUseTcc — Linux has no TCC UI; deny by default for safety
     'ComputerUseTcc_$_getState': async () => ({ ...COMPUTER_USE_TCC_GRANTED }),
     'ComputerUseTcc_$_requestAccess': async () => ({ ...COMPUTER_USE_TCC_REQUEST_GRANTED }),
     'ComputerUseTcc_$_requestAccessibility': async () => ({ ...COMPUTER_USE_TCC_REQUEST_GRANTED }),
@@ -223,8 +245,17 @@ function createOverrideRegistry(getProcessState) {
 
     // FileSystem — proper Linux implementations
     'FileSystem_$_readLocalFile': async (_event, sessionId, filePath) => {
-      const decoded = decodeURIComponent(filePath);
+      let decoded;
+      try {
+        decoded = decodeURIComponent(filePath);
+      } catch (_e) {
+        return null;
+      }
       if (!path.isAbsolute(decoded)) return null;
+      if (!isPathWithinAllowedRoots(decoded)) {
+        console.warn('[Cowork] readLocalFile BLOCKED (outside allowed roots):', decoded);
+        return null;
+      }
       try {
         return readLocalFileContent(decoded);
       } catch (e) {
@@ -234,9 +265,18 @@ function createOverrideRegistry(getProcessState) {
     },
 
     'FileSystem_$_openLocalFile': async (_event, sessionId, filePath, showInFolder) => {
-      const decoded = decodeURIComponent(filePath);
+      let decoded;
+      try {
+        decoded = decodeURIComponent(filePath);
+      } catch (_e) {
+        return;
+      }
       vlog('[Cowork] openLocalFile: ' + decoded + ' showInFolder: ' + showInFolder);
       if (!path.isAbsolute(decoded)) return;
+      if (!isPathWithinAllowedRoots(decoded)) {
+        console.warn('[Cowork] openLocalFile BLOCKED (outside allowed roots):', decoded);
+        return;
+      }
       try {
         if (showInFolder) {
           xdgOpen(path.dirname(decoded));
@@ -253,8 +293,18 @@ function createOverrideRegistry(getProcessState) {
     },
 
     'FileSystem_$_showInFolder': async (_event, filePath) => {
-      const decoded = decodeURIComponent(filePath);
+      let decoded;
+      try {
+        decoded = decodeURIComponent(filePath);
+      } catch (_e) {
+        return;
+      }
       vlog('[Cowork] showInFolder: ' + decoded);
+      if (!path.isAbsolute(decoded)) return;
+      if (!isPathWithinAllowedRoots(decoded)) {
+        console.warn('[Cowork] showInFolder BLOCKED (outside allowed roots):', decoded);
+        return;
+      }
       try {
         // D-Bus FileManager1 isn't available on Hyprland/wlroots compositors.
         // Open the parent directory with xdg-open instead.
@@ -336,71 +386,13 @@ function createOverrideRegistry(getProcessState) {
       return null;
     },
 
-    // ================================================================
-    // LocalAgentModeSessions — Dispatch/Bridge handlers
-    // The asar's own bridge transport manages the CCR connection.
-    // These handlers provide the webapp-expected API surface so IPC
-    // calls don't fail with "No handler registered" errors.
-    // ================================================================
-
-    'LocalAgentModeSessions_$_abandonBridgeEnvironment': async (_event, ...args) => {
-      vlog('[ipc:abandonBridgeEnvironment] called');
-      return null;
-    },
-
-    'LocalAgentModeSessions_$_deleteBridgeAgentMemory': async (_event, ...args) => {
-      vlog('[ipc:deleteBridgeAgentMemory] called');
-      return null;
-    },
-
-    'LocalAgentModeSessions_$_deleteBridgeSession': async (_event, ...args) => {
-      vlog('[ipc:deleteBridgeSession] called');
-      return null;
-    },
-
-    'LocalAgentModeSessions_$_getBridgeConsent': async (_event, ...args) => {
-      vlog('[ipc:getBridgeConsent] called');
-      return { consented: true };
-    },
-
-    'LocalAgentModeSessions_$_getSessionsBridgeEnabled': async () => {
-      return bridgeState.enabled;
-    },
-
-    'LocalAgentModeSessions_$_kickBridgePoll': async (_event, ...args) => {
-      vlog('[ipc:kickBridgePoll] called');
-      return null;
-    },
-
-    'LocalAgentModeSessions_$_onBridgePermissionPreflight': async (_event, ...args) => {
-      vlog('[ipc:onBridgePermissionPreflight] called');
-      return null;
-    },
-
-    'LocalAgentModeSessions_$_resetBridge': async (_event, ...args) => {
-      vlog('[ipc:resetBridge] called');
-      return null;
-    },
-
-    'LocalAgentModeSessions_$_resetBridgeSession': async (_event, ...args) => {
-      vlog('[ipc:resetBridgeSession] called');
-      return null;
-    },
-
-    'LocalAgentModeSessions_$_respondBridgePermissionPreflight': async (_event, ...args) => {
-      vlog('[ipc:respondBridgePermissionPreflight] called');
-      return null;
-    },
-
-    'LocalAgentModeSessions_$_sessionsBridgeStatus': async () => {
-      return { status: bridgeState.enabled ? 'connected' : 'disconnected', enabled: bridgeState.enabled };
-    },
-
-    'LocalAgentModeSessions_$_setSessionsBridgeEnabled': async (_event, enabled) => {
-      bridgeState.enabled = !!enabled;
-      vlog('[ipc:setSessionsBridgeEnabled] enabled=' + bridgeState.enabled);
-      return null;
-    },
+    // LocalAgentModeSessions — Bridge handlers are intentionally NOT overridden.
+    // The asar's LocalAgentModeSessionManager owns these; overriding them blocks
+    // the manual user-acceptance flow (Allow/Deny clicks) from reaching the
+    // bridge. Wrapper-side bounds on this flow are enforced elsewhere:
+    //   - Auto-permissions toggle TTL cap: see Phase 2 in frame-fix-wrapper.js
+    //   - Working-dir refusals: see Phase 3 in claude-swift/js/index.js
+    //   - Channel surface canary: see Phase 4 in ipc_tap.js
 
     // ================================================================
     // MCP handlers — Desktop MCP integration (not CLI MCP)
@@ -426,8 +418,8 @@ function createOverrideRegistry(getProcessState) {
     // ================================================================
 
     'LocalAgentModeSessions_$_requestFolderTccAccess': async (_event, ...args) => {
-      vlog('[ipc:requestFolderTccAccess] called (auto-granted on Linux)');
-      return { granted: true };
+      vlog('[ipc:requestFolderTccAccess] called (denied on Linux — no TCC UI)');
+      return { granted: false };
     },
 
     'LocalAgentModeSessions_$_setChromePermissionMode': async (_event, mode) => {
@@ -587,6 +579,7 @@ module.exports = {
   extractEipcUuid,
   proactivelyRegisterOverrides,
   isProactiveChannel,
+  isPathWithinAllowedRoots,
   PROACTIVE_ONLY_SUFFIXES,
   getMimeType,
   isBinaryMime,

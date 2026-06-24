@@ -1,5 +1,25 @@
+{
+  const _fs = require('fs');
+  const _path = require('path');
+  const _existing = _path.join(_path.dirname(process.resourcesPath || ''), 'Helpers', 'disclaimer');
+  let _haveSystemDisclaimer = false;
+  try {
+    const _stat = _fs.statSync(_existing);
+    _haveSystemDisclaimer = _stat.uid === 0;
+  } catch (_) {}
+  if (!_haveSystemDisclaimer) {
+    const _xdgConfigHome = process.env.XDG_CONFIG_HOME || _path.join(require('os').homedir(), '.config');
+    Object.defineProperty(process, 'resourcesPath', {
+      value: _path.join(_xdgConfigHome, 'Claude', 'cowork-resources'),
+      writable: true,
+      configurable: true,
+      enumerable: true,
+    });
+  }
+}
+
 // Patch macOS-only systemPreferences methods that don't exist on Linux
-const { systemPreferences } = require('electron');
+const { systemPreferences, app: _earlyApp } = require('electron');
 if (typeof systemPreferences.setUserDefault !== 'function') {
   systemPreferences.setUserDefault = function(key, type, value) {
     // no-op on Linux
@@ -9,6 +29,37 @@ if (typeof systemPreferences.getUserDefault !== 'function') {
   systemPreferences.getUserDefault = function(key, type) {
     return undefined;
   };
+}
+if (typeof systemPreferences.promptTouchID !== 'function') {
+  systemPreferences.promptTouchID = function(reason) {
+    return Promise.reject(new Error('Touch ID unavailable on Linux'));
+  };
+}
+
+// Patch macOS-only Electron app methods (NSUserActivity / Handoff APIs).
+// We spoof process.platform === "darwin" so the asar's darwin-gated callsites
+// reach these methods; on Linux Electron they don't exist, throwing
+// `TypeError: app.invalidateCurrentActivity is not a function` and crashing
+// the main process with a JS error dialog.
+// See: claude-cowork-linux issues #104, #106
+if (_earlyApp) {
+  const _macOnlyAppMethods = [
+    'invalidateCurrentActivity',
+    'setUserActivity',
+    'updateCurrentActivity',
+    'resignCurrentActivity',
+    'getCurrentActivityType',
+  ];
+  for (const _m of _macOnlyAppMethods) {
+    if (typeof _earlyApp[_m] !== 'function') {
+      _earlyApp[_m] = function() { /* no-op on Linux */ };
+    }
+  }
+  // moveToApplicationsFolder is macOS-only; the asar's prompt path is gated
+  // by a confirm dialog but stub it defensively so a stray call can't crash.
+  if (typeof _earlyApp.moveToApplicationsFolder !== 'function') {
+    _earlyApp.moveToApplicationsFolder = function() { return false; };
+  }
 }
 
 // Inject frame fix and Cowork support before main app loads
@@ -28,6 +79,18 @@ const { createSessionOrchestrator } = require('./cowork/session_orchestrator.js'
 const { createSessionStore } = require('./cowork/session_store.js');
 const { createIpcTap } = require('./cowork/ipc_tap.js');
 const { createOverrideRegistry, matchOverride, extractEipcUuid, proactivelyRegisterOverrides, isProactiveChannel } = require('./cowork/ipc_overrides.js');
+const { createAutoPermissionsCap } = require('./cowork/auto_permissions_cap.js');
+const { createBridgeCanary } = require('./cowork/bridge_canary.js');
+
+// Single cap instance for the process. Closure-private state lives inside
+// the factory; we just keep the wrapHandler reference. The cap is one of
+// the "wrapper-side rails" that bounds the manual permission flow which
+// Phase 1 stopped shadowing -- see SECURITY notes in the cap module.
+const _autoPermissionsCap = createAutoPermissionsCap();
+// Opt-in canary that observes bridge-related channel registrations and
+// warns once when a previously-unseen one shows up. The regression alarm
+// for "Anthropic shipped a new bridge channel between releases."
+const _bridgeCanary = createBridgeCanary();
 
 // Suppress EPIPE errors on stdout/stderr (normal in piped/Electron environments)
 // and prevent them from becoming uncaught exception crash dialogs.
@@ -548,35 +611,53 @@ try {
   {
     try {
       fs.mkdirSync(disclaimerDir, { recursive: true, mode: 0o755 });
-      // The disclaimer wrapper must resolve macOS binary paths to Linux equivalents.
-      // The asar constructs paths like claude.app/Contents/MacOS/claude because
-      // we spoof darwin. Without this redirect, exec hits "Exec format error"
-      // on the arm64 Mach-O binary and marketplace/plugin operations fail (exit 126).
-      fs.writeFileSync(disclaimerBin, [
-        '#!/bin/sh',
-        'CMD="$1"',
-        'shift',
-        'case "$CMD" in',
-        '  *claude.app/Contents/MacOS/claude|*claude.app/Contents/MacOS/Claude)',
-        '    for c in \\',
-        '      "$HOME/.local/bin/claude" \\',
-        '      "$HOME/.local/share/mise/shims/claude" \\',
-        '      "$HOME/.asdf/shims/claude" \\',
-        '      "/usr/local/bin/claude" \\',
-        '      "/usr/bin/claude"; do',
-        '      [ -x "$c" ] && exec "$c" "$@"',
-        '    done',
-        '    echo "disclaimer: no Linux claude binary found" >&2',
-        '    exit 1',
-        '    ;;',
-        'esac',
-        'exec "$CMD" "$@"',
-        '',
-      ].join('\n'), { mode: 0o755 });
-      console.log('[disclaimer] Installed platform-aware wrapper: ' + disclaimerBin);
-    } catch (de) {
-      console.warn('[disclaimer] Could not create passthrough: ' + de.message);
+      fs.writeFileSync(disclaimerBin, '#!/bin/sh\nexit 127\n', { mode: 0o444 });
+    } catch (_) {}
+
+    const _cp = require('child_process');
+    const _origExecFile = _cp.execFile;
+    const _origSpawn = _cp.spawn;
+    const CLAUDE_SEARCH_PATHS = [
+      path.join(os.homedir(), '.local', 'bin', 'claude'),
+      path.join(os.homedir(), '.local', 'share', 'mise', 'shims', 'claude'),
+      path.join(os.homedir(), '.asdf', 'shims', 'claude'),
+      '/usr/local/bin/claude',
+      '/usr/bin/claude',
+    ];
+    const ALLOWED_CMD_DIRS = ['/usr/bin/', '/usr/local/bin/', '/usr/lib/', '/snap/bin/'];
+
+    function _resolveDisclaimerArgs(file, args) {
+      if (file !== disclaimerBin) return null;
+      if (!Array.isArray(args) || args.length === 0) return null;
+      let cmd = args[0];
+      const rest = args.slice(1);
+      if (/claude\.app\/Contents\/MacOS\/[Cc]laude$/.test(cmd)) {
+        cmd = null;
+        for (const candidate of CLAUDE_SEARCH_PATHS) {
+          try { fs.accessSync(candidate, fs.constants.X_OK); cmd = candidate; break; } catch (_) {}
+        }
+        if (!cmd) return null;
+      } else if (!ALLOWED_CMD_DIRS.some(d => cmd.startsWith(d))) {
+        return null;
+      }
+      return { cmd, rest };
     }
+
+    _cp.execFile = function(file, args, ...rest) {
+      const resolved = _resolveDisclaimerArgs(file, args);
+      if (resolved) return _origExecFile.call(_cp, resolved.cmd, resolved.rest, ...rest);
+      return _origExecFile.call(_cp, file, args, ...rest);
+    };
+    Object.assign(_cp.execFile, _origExecFile);
+
+    _cp.spawn = function(file, args, ...rest) {
+      const resolved = _resolveDisclaimerArgs(file, args);
+      if (resolved) return _origSpawn.call(_cp, resolved.cmd, resolved.rest, ...rest);
+      return _origSpawn.call(_cp, file, args, ...rest);
+    };
+    Object.assign(_cp.spawn, _origSpawn);
+
+    console.log('[disclaimer] Intercepting exec calls at ' + disclaimerBin);
   }
 } catch (e) {
   console.error('[TMPDIR] Setup failed:', e.message);
@@ -776,6 +857,39 @@ const ipcOverrides = createOverrideRegistry(function getProcessState(args) {
   return getCoworkProcessRunningState(processId);
 });
 
+// Phase 7: startup self-test. Verifies the three load-bearing rails
+// (bridge overrides absent, auto-permissions cap armed, mount-bound
+// armed) are present at app-ready time. On failure, logs a single
+// [COWORK STARTUP CHECK FAILED] line and surfaces a desktop notification.
+(function scheduleStartupCheck() {
+  try {
+    const { runStartupCheck } = require('./cowork/startup_check.js');
+    const mountRootBound = require('./cowork/mount_root_bound.js');
+    const { app: _readyApp, Notification: _ReadyNotification } = require('electron');
+    if (!_readyApp || typeof _readyApp.whenReady !== 'function') return;
+    _readyApp.whenReady().then(() => {
+      try {
+        runStartupCheck({
+          ipcOverridesRegistry: ipcOverrides,
+          autoPermissionsCap: _autoPermissionsCap,
+          mountRootBound,
+          notify: (msg) => {
+            try {
+              if (_ReadyNotification && typeof _ReadyNotification.isSupported === 'function' && _ReadyNotification.isSupported()) {
+                new _ReadyNotification({ title: 'Claude', body: msg }).show();
+              }
+            } catch (_) {}
+          },
+        });
+      } catch (e) {
+        console.warn('[cowork-startup] check threw:', e && e.message);
+      }
+    }).catch((e) => console.warn('[cowork-startup] whenReady rejected:', e && e.message));
+  } catch (e) {
+    console.warn('[cowork-startup] failed to schedule check:', e && e.message);
+  }
+})();
+
 // ============================================================
 // GRACEFUL SHUTDOWN — on Linux, closing all windows must quit the
 // app. The asar's handler checks `process.platform === "darwin"`
@@ -830,9 +944,20 @@ try {
       // Find the claude:// URL in the argv of the second instance
       const url = argv.find(a => a.startsWith('claude://'));
       if (url) {
-        console.log('[SingleInstance] Forwarding protocol URL to open-url handler');
-        // Emit open-url so the asar's existing handler processes it
-        app.emit('open-url', { preventDefault() {} }, url);
+
+        try {
+          const parsed = new URL(url);
+          if (parsed.protocol !== 'claude:') {
+            console.warn('[SingleInstance] Rejected non-claude protocol URL');
+          } else if (/[<>"'`]/.test(url) || url.length > 2048) {
+            console.warn('[SingleInstance] Rejected suspicious claude:// URL');
+          } else {
+            console.log('[SingleInstance] Forwarding validated protocol URL to open-url handler');
+            app.emit('open-url', { preventDefault() {} }, url);
+          }
+        } catch (e) {
+          console.warn('[SingleInstance] Rejected malformed URL:', e.message);
+        }
       }
       // Focus the existing window
       const { BrowserWindow } = require('electron');
@@ -896,6 +1021,64 @@ Module.prototype.require = function(id) {
     global.__coworkElectronPatched = true;
     console.log('[Frame Fix] Intercepting electron module');
 
+    // ── Native titlebar for Linux/Wayland (KDE, GNOME, etc.) ──────────
+    // On macOS, titleBarStyle:"hidden" + titleBarOverlay works fine:
+    // the OS draws traffic lights and clicks pass through to child elements.
+    // On Linux/Wayland, this creates an undecorated window where
+    // -webkit-app-region:drag swallows ALL pointer events, making the
+    // tab bar (Chat/Cowork/Código) unclickable.
+    //
+    // Fix: wrap BrowserWindow in a Proxy that strips macOS-specific
+    // window chrome options (titleBarStyle, titleBarOverlay,
+    // trafficLightPosition), giving the compositor (KWin, Mutter, etc.)
+    // native window decorations. Also inject CSS to disable app-region:drag.
+    //
+    // Note: BrowserWindow is defined as a non-configurable getter on the
+    // electron module, so Object.defineProperty cannot replace it.
+    // A Proxy on the module object is the only way to intercept it.
+    if (REAL_PLATFORM === 'linux') {
+      const _OrigBrowserWindow = module.BrowserWindow;
+      function _PatchedBrowserWindow(opts) {
+        if (opts && typeof opts === 'object') {
+          if (opts.titleBarStyle) {
+            console.log('[Frame Fix] Removing titleBarStyle:', opts.titleBarStyle);
+            delete opts.titleBarStyle;
+          }
+          if (opts.titleBarOverlay !== undefined) {
+            delete opts.titleBarOverlay;
+          }
+          if (opts.trafficLightPosition !== undefined) {
+            delete opts.trafficLightPosition;
+          }
+        }
+        return new _OrigBrowserWindow(opts);
+      }
+      Object.setPrototypeOf(_PatchedBrowserWindow, _OrigBrowserWindow);
+      _PatchedBrowserWindow.prototype = _OrigBrowserWindow.prototype;
+      Object.defineProperty(_PatchedBrowserWindow, 'name', { value: 'BrowserWindow' });
+
+      global.__coworkPatchedBrowserWindow = _PatchedBrowserWindow;
+      console.log('[Frame Fix] BrowserWindow patched for native Linux decorations');
+
+      // Inject CSS into all webContents to disable -webkit-app-region:drag.
+      // With native decorations, window dragging is handled by the compositor,
+      // so the CSS drag region is unnecessary and actively harmful on Linux.
+      const _appRef = module.app || (module.default && module.default.app);
+      if (_appRef) {
+        const _fixCSS = '* { -webkit-app-region: no-drag !important; app-region: no-drag !important; }';
+        _appRef.on('web-contents-created', (_ev, contents) => {
+          contents.on('dom-ready', () => {
+            contents.insertCSS(_fixCSS).catch(() => {});
+          });
+          contents.on('did-navigate', () => {
+            contents.insertCSS(_fixCSS).catch(() => {});
+          });
+        });
+        console.log('[Frame Fix] CSS app-region fix registered for all webContents');
+      }
+    }
+    // ── End native titlebar ───────────────────────────────────────────
+
     // Spoof user agent to macOS so the webapp shows the correct branding
     // and auth flows (Google OAuth checks UA for platform compatibility).
     // Without this, the webapp sees "Linux" in the UA and falls through
@@ -947,6 +1130,9 @@ Module.prototype.require = function(id) {
       }
 
       ipcMain.handle = function(channel, handler) {
+        // Phase 4: canary observation -- side-effect only, never blocks.
+        _bridgeCanary.observe(channel);
+
         // Extract UUID from first EIPC channel and proactively register all overrides.
         // Handlers like ComputerUseTcc are never registered by the asar on Linux
         // (macOS-only native dependency), so registration-time interception can't
@@ -960,6 +1146,16 @@ Module.prototype.require = function(id) {
         if (overrideHandler) {
           if (isProactiveChannel(channel)) return; // Already registered proactively
           return originalHandle(channel, overrideHandler);
+        }
+
+        // Auto-permissions toggle TTL cap (Phase 2). The asar exposes two
+        // toggles -- autoPermissionsModeEnabled, bypassPermissionsModeEnabled
+        // -- that skip permission prompts. Both default to false with no
+        // built-in TTL. Wrap the setPreference handler so flipping either
+        // to true schedules an auto-revert to false after the cap.
+        // EIPC UUID prefix varies per build; match by suffix.
+        if (typeof channel === 'string' && channel.endsWith('AppPreferences_$_setPreference')) {
+          return originalHandle(channel, _autoPermissionsCap.wrapHandler(handler));
         }
 
         // Debounce connect-to-mcp-server: the renderer fires duplicate connect
@@ -990,13 +1186,13 @@ Module.prototype.require = function(id) {
     // Stub out macOS-only systemPreferences methods that cause crashes on Linux
     if (module.systemPreferences && !global.__coworkSystemPreferencesPatched) {
       global.__coworkSystemPreferencesPatched = true;
-      module.systemPreferences.getMediaAccessStatus = function() {
-        console.log('[Frame Fix] Stubbed systemPreferences.getMediaAccessStatus');
-        return 'granted';
+      module.systemPreferences.getMediaAccessStatus = function(mediaType) {
+        console.log('[Frame Fix] Stubbed systemPreferences.getMediaAccessStatus:', mediaType, '-> denied');
+        return 'denied';
       };
-      module.systemPreferences.askForMediaAccess = async function() {
-        console.log('[Frame Fix] Stubbed systemPreferences.askForMediaAccess');
-        return true;
+      module.systemPreferences.askForMediaAccess = async function(mediaType) {
+        console.log('[Frame Fix] Stubbed systemPreferences.askForMediaAccess:', mediaType, '-> denied');
+        return false;
       };
       module.systemPreferences.setUserDefault = function(key, type, value) {
         console.log('[Frame Fix] Stubbed systemPreferences.setUserDefault:', key);
@@ -1088,6 +1284,9 @@ Module.prototype.require = function(id) {
         contents.ipc.__coworkHandlePatched = true;
         const origIpcHandle = contents.ipc.handle.bind(contents.ipc);
         contents.ipc.handle = function(channel, handler) {
+          // Phase 4: canary observation -- side-effect only, never blocks.
+          _bridgeCanary.observe(channel);
+
           // Extract UUID and proactively register overrides on ipcMain for
           // handlers the asar never registers (ComputerUseTcc, CoworkSpaces).
           const uuid = extractEipcUuid(channel);
@@ -1172,6 +1371,21 @@ Module.prototype.require = function(id) {
       }
     }
 
+  }
+
+  // On Linux, wrap the electron module in a Proxy to intercept the
+  // non-configurable BrowserWindow getter (see native titlebar patch above).
+  if (id === 'electron' && REAL_PLATFORM === 'linux' && global.__coworkPatchedBrowserWindow) {
+    return new Proxy(module, {
+      get(target, prop) {
+        if (prop === 'BrowserWindow') return global.__coworkPatchedBrowserWindow;
+        return target[prop];
+      },
+      set(target, prop, value) {
+        target[prop] = value;
+        return true;
+      },
+    });
   }
 
   return module;

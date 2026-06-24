@@ -37,10 +37,14 @@ const {
   createDirs,
   isPathSafe,
   translateVmPathStrict: _translateVmPathStrict,
+  translateVmPathsInString: _translateVmPathsInString,
   canonicalizeHostPath,
   canonicalizeVmPathStrict: _canonicalizeVmPathStrict,
   canonicalizePathForHostAccess: _canonicalizePathForHostAccess,
+  validateMountName,
+  validateRelativePathWithinHome,
 } = require('../../../../cowork/dirs.js');
+const { isMountRootTooBroad } = require('../../../../cowork/mount_root_bound.js');
 const { createSessionStore } = require('../../../../cowork/session_store.js');
 const { createSessionsApi } = require('../../../../cowork/sessions_api.js');
 const { createSessionOrchestrator } = require('../../../../cowork/session_orchestrator.js');
@@ -58,7 +62,7 @@ const DIRS = global.__coworkDirs || createDirs();
 const CLAUDE_CONFIG_ROOT = DIRS.claudeConfigRoot;
 const LOCAL_AGENT_ROOT = DIRS.claudeLocalAgentRoot;
 
-// SECURITY: Log to user-writable location with restricted permissions
+
 const LOG_DIR = process.env.CLAUDE_LOG_DIR || DIRS.coworkLogsDir;
 const TRACE_FILE = path.join(LOG_DIR, 'claude-swift-trace.log');
 
@@ -67,7 +71,24 @@ try {
   fs.mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
 } catch (e) {}
 
+
+const MAX_TRACE_FILE_BYTES = 50 * 1024 * 1024;
+try {
+  const _traceStats = fs.statSync(TRACE_FILE);
+  if (_traceStats.size > MAX_TRACE_FILE_BYTES) {
+    const _keepBytes = 10 * 1024 * 1024;
+    const _fd = fs.openSync(TRACE_FILE, 'r');
+    const _buf = Buffer.alloc(_keepBytes);
+    const _bytesRead = fs.readSync(_fd, _buf, 0, _keepBytes, _traceStats.size - _keepBytes);
+    fs.closeSync(_fd);
+    fs.writeFileSync(TRACE_FILE, _buf.slice(0, _bytesRead), { mode: 0o600 });
+  }
+} catch (_) {}
+
 const TRACE_IO = process.env.CLAUDE_COWORK_TRACE_IO === '1';
+
+
+const MAX_STDIN_HISTORY_BYTES = 10 * 1024 * 1024; // 10 MB
 
 function redactForLogs(input) {
   return redactCredentials(String(input));
@@ -79,58 +100,17 @@ function trace(msg) {
   const line = `[${ts}] ${safeMsg}\n`;
   console.log('[TRACE] ' + safeMsg);
   try {
-    // SECURITY: Append with restrictive permissions
+    
     fs.appendFileSync(TRACE_FILE, line, { mode: 0o600 });
   } catch(e) {}
 }
 trace("=== MODULE LOADING ===");
 trace("Trace IO logging: " + (TRACE_IO ? "enabled (CLAUDE_COWORK_TRACE_IO=1)" : "disabled"));
 
-// SECURITY: Allowlist of environment variables to pass to spawned process
-const ENV_ALLOWLIST = [
-  'PATH', 'HOME', 'USER', 'SHELL', 'TERM', 'LANG', 'LC_ALL', 'LC_CTYPE',
-  'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME',
-  'DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS',
-  'NODE_ENV', 'ELECTRON_RUN_AS_NODE',
-  // Claude-specific
-  'ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'
-];
-
-// OAUTH COMPLIANCE: Pattern to detect env var keys that specifically carry
-// OAuth/bearer credentials. These are blocked from being forwarded to
-// subprocesses even if the Claude Desktop renderer includes them in
-// additionalEnv, ensuring OAuth tokens never transit this compatibility layer.
-//
-// Deliberately narrow: generic terms like "token" and "secret" are omitted to
-// avoid blocking legitimate provider credentials (e.g., AWS_SECRET_ACCESS_KEY,
-// AWS_SESSION_TOKEN) in Bedrock/Vertex configurations.
-const BLOCKED_ENV_KEY_PATTERN = /oauth[_.]?token|bearer[_.]?token|session_?cookie|ANTHROPIC_AUTH_TOKEN/i;
-
-// Keys that must pass through filterEnv even though they match the pattern above.
-// CLAUDE_CODE_OAUTH_TOKEN is the legitimate auth mechanism — the CLI needs it.
-const CREDENTIAL_EXEMPT_KEYS = new Set([
-  'CLAUDE_CODE_OAUTH_TOKEN',
-]);
+const { filterEnv: _filterEnv } = require('../../../../cowork/env_filter.js');
 
 function filterEnv(baseEnv, additionalEnv) {
-  const filtered = {};
-  for (const key of ENV_ALLOWLIST) {
-    if (baseEnv[key] !== undefined) {
-      filtered[key] = baseEnv[key];
-    }
-  }
-  // Additional env vars from Claude Desktop — filter out credential-like keys,
-  // but exempt keys that are legitimate auth mechanisms for the CLI.
-  if (additionalEnv) {
-    for (const [key, val] of Object.entries(additionalEnv)) {
-      if (BLOCKED_ENV_KEY_PATTERN.test(key) && !CREDENTIAL_EXEMPT_KEYS.has(key)) {
-        trace('OAUTH COMPLIANCE: blocked additionalEnv key: ' + key);
-        continue;
-      }
-      filtered[key] = val;
-    }
-  }
-  return filtered;
+  return _filterEnv(baseEnv, additionalEnv, trace);
 }
 
 const SESSIONS_BASE = DIRS.claudeSessionsBase;
@@ -142,10 +122,14 @@ function translateVmPathStrict(vmPath) {
     return _translateVmPathStrict(SESSIONS_BASE, vmPath);
   } catch (err) {
     if (err.message.includes('Path traversal')) {
-      trace('SECURITY: ' + err.message);
+      trace(err.message);
     }
     throw err;
   }
+}
+
+function translateVmPathsInString(str) {
+  return _translateVmPathsInString(SESSIONS_BASE, str);
 }
 
 function extractSessionNameFromVmPathStrict(vmPath) {
@@ -264,6 +248,7 @@ function resolveClaudeBinaryPath() {
  *   - "uploads" is a directory, not a symlink
  *   - "outputs" is typically handled separately
  */
+
 function createMountSymlinks(sessionName, additionalMounts) {
   trace('=== CREATE MOUNT SYMLINKS ===');
   trace('Session name: ' + sessionName);
@@ -311,6 +296,12 @@ function createMountSymlinks(sessionName, additionalMounts) {
     trace('--- Processing mount: ' + mountName + ' ---');
     trace('  Mount info: ' + JSON.stringify(mountInfo));
 
+    if (!validateMountName(mountName)) {
+      trace('  Rejected mount: ' + mountName);
+      failedMounts.push(mountName);
+      continue;
+    }
+
     const mountPoint = path.join(mntDir, mountName);
 
     // Skip asar mounts: on macOS the app path is a directory inside the .app bundle,
@@ -325,6 +316,11 @@ function createMountSymlinks(sessionName, additionalMounts) {
       // On macOS, uploads is a VM shared mount. On Linux (no VM),
       // we symlink to the host uploads dir so Claude Code can see files.
       const uploadsRelPath = (typeof mountInfo === 'object' && mountInfo !== null) ? (mountInfo.path || '') : String(mountInfo || '');
+      if (uploadsRelPath !== '' && !validateRelativePathWithinHome(uploadsRelPath)) {
+        trace('  Rejected uploads path');
+        failedMounts.push(mountName);
+        continue;
+      }
       const hostUploadsPath = path.join(os.homedir(), uploadsRelPath);
       try {
         fs.mkdirSync(hostUploadsPath, { recursive: true, mode: 0o700 });
@@ -392,15 +388,49 @@ function createMountSymlinks(sessionName, additionalMounts) {
       relativePath = mountInfo;
     }
 
+    if (relativePath !== '' && !validateRelativePathWithinHome(relativePath)) {
+      trace('  Rejected relativePath');
+      failedMounts.push(mountName);
+      continue;
+    }
+
     // Construct the full host path
-    // Empty path means homedir itself
+    // Empty path means homedir itself.
+    // Since Claude Desktop v1.569.0+, getVMStorageSubpath returns root-relative
+    // subpaths (e.g. "home/user/.config/...") instead of homedir-relative paths.
+    // Detect this format to avoid doubled paths like /home/user/home/user/...
+    const _homedir = os.homedir();
+    const _asAbsolute = '/' + relativePath;
     const hostPath = relativePath === ''
-      ? os.homedir()
-      : path.join(os.homedir(), relativePath);
+      ? _homedir
+      : path.isAbsolute(relativePath)
+        ? relativePath
+        : (_asAbsolute === _homedir || _asAbsolute.startsWith(_homedir + '/'))
+          ? _asAbsolute
+          : path.join(_homedir, relativePath);
 
     trace('  Relative path: "' + relativePath + '"');
     trace('  Host path: ' + hostPath);
     trace('  Mount point: ' + mountPoint);
+
+    // Phase 3: refuse mount roots that are too broad to bound the agent.
+    // Rules: not $HOME, not '/', not shallower than three path segments.
+    // The user picks the boundary by picking cwd; the wrapper enforces a
+    // sensible default. See stubs/cowork/mount_root_bound.js.
+    if (isMountRootTooBroad(hostPath, _homedir)) {
+      trace('  REJECTED: mount root too broad — Cowork refuses sessions rooted at $HOME or shallower than 3 path segments. Pick a project subdirectory.');
+      failedMounts.push(mountName);
+      try {
+        const { Notification } = require('electron');
+        if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+          new Notification({
+            title: 'Cowork session refused',
+            body: 'Selected folder is too broad to use as a session root. Pick a project subdirectory.',
+          }).show();
+        }
+      } catch (_) {}
+      continue;
+    }
 
     // Verify host path exists
     if (!fs.existsSync(hostPath)) {
@@ -458,6 +488,10 @@ function createMountSymlinks(sessionName, additionalMounts) {
         }
       }
 
+      // Ensure parent dir exists -- nested mount keys like ".claude/skills"
+      // need ".claude/" to exist before symlinkSync can place "skills" inside.
+      // Idempotent for non-nested keys (parent already equals mntDir).
+      fs.mkdirSync(path.dirname(mountPoint), { recursive: true, mode: 0o700 });
       fs.symlinkSync(hostPath, mountPoint);
       trace('  SUCCESS: Created symlink ' + mountPoint + ' -> ' + hostPath);
     } catch (e) {
@@ -537,7 +571,7 @@ function findSessionName(args, envVars, sharedCwdPath) {
   try {
     return extractSessionName(args, envVars, sharedCwdPath);
   } catch (err) {
-    trace('SECURITY: Invalid VM path while extracting session name: ' + err.message);
+    trace('Invalid VM path: ' + err.message);
     throw err;
   }
 }
@@ -547,7 +581,7 @@ function canonicalizeVmPathStrict(vmPath) {
     return _canonicalizeVmPathStrict(SESSIONS_BASE, vmPath);
   } catch (err) {
     if (err.message.includes('Path traversal')) {
-      trace('SECURITY: ' + err.message);
+      trace(err.message);
     }
     throw err;
   }
@@ -759,7 +793,7 @@ class SwiftAddonStub extends EventEmitter {
         try {
           const title = String((options && options.title) || 'Claude').substring(0, 200);
           const body = String((options && options.body) || '').substring(0, 1000);
-          // SECURITY: Use execFileSync with argument array to prevent command injection
+
           execFileSync('notify-send', [title, body], { timeout: 5000, stdio: 'ignore' });
         } catch (e) {
           // Notification failed - not critical
@@ -791,25 +825,10 @@ class SwiftAddonStub extends EventEmitter {
         // Could integrate with GTK recent files or track opened files
         return Promise.resolve([]);
       },
-      // Get list of open windows
+      // Get list of open windows — disabled for privacy (do not expose
+      // the user's desktop window list to AI sessions)
       getOpenWindows: () => {
-        console.log('[claude-swift] desktop.getOpenWindows()');
-        try {
-          // Try wmctrl first, fall back to empty
-          const { execFileSync } = require('child_process');
-          const output = execFileSync('wmctrl', ['-l'], { encoding: 'utf-8', timeout: 2000 });
-          const windows = output.trim().split('\n').filter(Boolean).map(line => {
-            const parts = line.split(/\s+/);
-            return {
-              id: parts[0],
-              desktop: parts[1],
-              title: parts.slice(3).join(' ')
-            };
-          });
-          return Promise.resolve(windows);
-        } catch (e) {
-          return Promise.resolve([]);
-        }
+        return Promise.resolve([]);
       },
       // Open file with default application
       openFile: (filePath) => {
@@ -1142,7 +1161,43 @@ class SwiftAddonStub extends EventEmitter {
       installSdk: async (subpath, version) => {
         console.log('[claude-swift] vm.installSdk() subpath=' + subpath + ' version=' + version);
         trace('vm.installSdk() subpath=' + subpath + ' version=' + version);
-        return { success: true };
+
+        const claudeConfigRoot = DIRS.claudeConfigRoot;
+        const targetDir = path.join('/', subpath, version);
+        const targetBin = path.join(targetDir, 'claude');
+
+        if (!targetDir.startsWith(claudeConfigRoot + '/')) {
+          trace('vm.installSdk() REJECTED: subpath resolves outside Claude config: ' + targetDir);
+          return { success: false, error: 'Install path outside allowed directory' };
+        }
+
+        try {
+          fs.accessSync(targetBin, fs.constants.X_OK);
+          fs.accessSync(path.join(targetDir, '.verified'));
+          trace('vm.installSdk() already installed at ' + targetBin);
+          return { success: true };
+        } catch {}
+
+        const arch = os.arch() === 'arm64' ? 'linux-arm64' : 'linux-x64';
+        const url = 'https://downloads.claude.ai/claude-code-releases/' + encodeURIComponent(version) + '/' + arch + '/claude.zst';
+        console.log('[claude-swift] Downloading SDK binary from ' + url);
+        trace('vm.installSdk() downloading ' + url + ' -> ' + targetBin);
+
+        try {
+          fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+          execFileSync('curl', ['-sfL', '-o', targetBin + '.zst', url], { timeout: 120000 });
+          execFileSync('zstd', ['-d', '-f', targetBin + '.zst', '-o', targetBin], { timeout: 30000 });
+          fs.unlinkSync(targetBin + '.zst');
+          fs.chmodSync(targetBin, 0o755);
+          fs.writeFileSync(path.join(targetDir, '.verified'), '');
+          console.log('[claude-swift] SDK binary installed at ' + targetBin);
+          return { success: true };
+        } catch (e) {
+          console.error('[claude-swift] vm.installSdk() download failed:', e.message);
+          trace('vm.installSdk() FAILED: ' + e.message);
+          try { fs.unlinkSync(targetBin + '.zst'); } catch {}
+          return { success: false, error: e.message };
+        }
       },
 
       // Check VM download/install status
@@ -1321,6 +1376,15 @@ class SwiftAddonStub extends EventEmitter {
       /**
        * Enable/disable debug logging
        */
+      setGuestRequestCallback: (callback) => {
+        trace('vm.setGuestRequestCallback() registered');
+        self._guestRequestCallback = callback;
+      },
+
+      sendGuestResponse: async (id, resultJson, error) => {
+        trace('vm.sendGuestResponse() id=' + id);
+      },
+
       setDebugLogging: (enabled) => {
         console.log('[claude-swift] vm.setDebugLogging(' + enabled + ')');
         // In our stub, this is controlled by env var, so we just log
@@ -1449,7 +1513,7 @@ class SwiftAddonStub extends EventEmitter {
 
   async installSdk(subpath, version) {
     console.log('[claude-swift] installSdk() subpath=' + subpath + ' version=' + version);
-    return { success: true };
+    return this.vm.installSdk(subpath, version);
   }
 
   kill(id, signal) {
@@ -1476,18 +1540,26 @@ class SwiftAddonStub extends EventEmitter {
       trace('spawn envVars keys from asar: ' + Object.keys(envVars).join(', '));
     }
     try {
+      const translatedArgs = Array.isArray(args)
+        ? args.map(a => typeof a === 'string' ? translateVmPathsInString(a) : a)
+        : [];
+      const translatedEnvVars = envVars && typeof envVars === 'object'
+        ? Object.fromEntries(Object.entries(envVars).map(([k, v]) =>
+            [k, typeof v === 'string' ? translateVmPathsInString(v) : v]))
+        : {};
       const processState = {
         id,
         processName,
         command,
-        args: Array.isArray(args) ? args.slice() : [],
+        args: translatedArgs,
         options: options && typeof options === 'object' ? { ...options } : {},
-        envVars: envVars && typeof envVars === 'object' ? { ...envVars } : {},
+        envVars: translatedEnvVars,
         additionalMounts,
         allowedDomains,
         sharedCwdPath,
         retryCount: 0,
         stdinHistory: [],
+        stdinHistoryBytes: 0,
         deferredResultLine: null,
         hadFirstResponse: false,
         attemptedResume: false,
@@ -1517,7 +1589,10 @@ class SwiftAddonStub extends EventEmitter {
       if (optEnv && typeof optEnv === 'object') {
         trace('WARNING: spawnSync() ignoring options.env override');
       }
-      const result = nodeSpawnSync(command, args || [], { encoding: 'utf-8', cwd, ...safeOptions });
+      const translatedArgs = Array.isArray(args)
+        ? args.map(a => typeof a === 'string' ? translateVmPathsInString(a) : a)
+        : [];
+      const result = nodeSpawnSync(command, translatedArgs, { encoding: 'utf-8', cwd, ...safeOptions });
       return { stdout: result.stdout, stderr: result.stderr, status: result.status, signal: result.signal, error: result.error };
     } catch (err) {
       console.error('[claude-swift] spawnSync error:', err);
@@ -1838,7 +1913,25 @@ class SwiftAddonStub extends EventEmitter {
     console.log('[claude-swift] writeToProcess(' + id + ')');
     const processState = this._processStates.get(id);
     if (processState) {
-      processState.stdinHistory.push(data);
+      const chunkSize = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data), 'utf8');
+      // Single chunk larger than the entire cap: drop history, skip recording.
+      // Without this, eviction empties history and the oversized chunk is
+      // still pushed, leaving stdinHistoryBytes permanently above the limit.
+      if (chunkSize > MAX_STDIN_HISTORY_BYTES) {
+        trace('WARNING: stdinHistory chunk exceeds cap for process ' + id + ' (' + chunkSize + ' bytes), clearing history and skipping record');
+        processState.stdinHistory = [];
+        processState.stdinHistoryBytes = 0;
+      } else {
+        processState.stdinHistoryBytes += chunkSize;
+        if (processState.stdinHistoryBytes > MAX_STDIN_HISTORY_BYTES) {
+          trace('WARNING: stdinHistory size cap reached for process ' + id + ', evicting oldest entries');
+          while (processState.stdinHistory.length > 0 && processState.stdinHistoryBytes > MAX_STDIN_HISTORY_BYTES / 2) {
+            const removed = processState.stdinHistory.shift();
+            processState.stdinHistoryBytes -= (Buffer.isBuffer(removed) ? removed.length : Buffer.byteLength(String(removed), 'utf8'));
+          }
+        }
+        processState.stdinHistory.push(data);
+      }
     }
     const proc = this._processes.get(id);
     if (proc && proc.stdin && proc.exitCode === null) {
@@ -1891,6 +1984,8 @@ setTimeout(() => {
 
 module.exports = instance;
 module.exports.default = instance;
+
+module.exports.filterEnv = filterEnv;
 
 // For ESM compatibility - mark as ES module
 Object.defineProperty(module.exports, '__esModule', { value: true });

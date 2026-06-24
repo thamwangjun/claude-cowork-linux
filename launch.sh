@@ -8,9 +8,16 @@ set -o pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# Ensure ~/.local/bin is in PATH (common for user-local electron installs)
+export PATH="$HOME/.local/bin:$PATH"
+
 # Resolve electron binary: prefer system electron + local .asar-cache, fall back to AppImage
 if command -v electron >/dev/null 2>&1; then
   ELECTRON_BIN="$(command -v electron)"
+  ASAR_FILE=".asar-cache/app.asar"
+  mkdir -p ".asar-cache"
+elif [[ -x "$HOME/.local/bin/electron" ]]; then
+  ELECTRON_BIN="$HOME/.local/bin/electron"
   ASAR_FILE=".asar-cache/app.asar"
   mkdir -p ".asar-cache"
 elif [[ -x "./squashfs-root/usr/lib/node_modules/electron/dist/electron" ]]; then
@@ -106,6 +113,18 @@ fi
 if [ -f "$INDEX_JS" ] && grep -q 'e\.protocol==="file:"&&Ee\.app\.isPackaged===!0' "$INDEX_JS"; then
   echo "Patching origin validation for file:// preloads..."
   sed -i 's/e\.protocol==="file:"&&Ee\.app\.isPackaged===!0/e.protocol==="file:"/g' "$INDEX_JS"
+fi
+
+# Fix resource path lookup for i18n, shim-lib, icon, etc.
+# The asar uses `app.isPackaged ? process.resourcesPath : <asar-relative path>`.
+# On Arch Linux, `process.resourcesPath` is the system electron's dir
+# (e.g., /usr/lib/electron39/resources/), which only has default_app.asar —
+# locales live at /usr/lib/electron39/locales/*.pak (wrong format, wrong path).
+# The fallback branch resolves to resources/ inside our asar, where launch.sh
+# populates resources/i18n/*.json. Always use the fallback so locale JSONs load.
+if [ -f "$INDEX_JS" ] && grep -qE '[a-zA-Z_$][a-zA-Z0-9_$]*\.app\.isPackaged\?process\.resourcesPath:' "$INDEX_JS"; then
+  echo "Patching resourcesPath lookups to use asar-internal resources/..."
+  sed -i -E 's/[a-zA-Z_$][a-zA-Z0-9_$]*\.app\.isPackaged\?process\.resourcesPath://g' "$INDEX_JS"
 fi
 
 # Only repack if stub is newer than asar (or asar doesn't exist)
@@ -219,10 +238,43 @@ if ! dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesk
   PASSWORD_STORE="basic"
 fi
 
+# Register claude:// protocol handler if not already set
+if command -v xdg-mime >/dev/null 2>&1; then
+  _current_handler="$(xdg-mime query default x-scheme-handler/claude 2>/dev/null || true)"
+  if [[ -z "$_current_handler" ]]; then
+    _desktop_dirs=("$HOME/.local/share/applications" "/usr/share/applications")
+    for _dd in "${_desktop_dirs[@]}"; do
+      for _df in "$_dd"/claude*.desktop; do
+        if [[ -f "$_df" ]] && grep -q "x-scheme-handler/claude" "$_df" 2>/dev/null; then
+          xdg-mime default "$(basename "$_df")" x-scheme-handler/claude 2>/dev/null || true
+          break 2
+        fi
+      done
+    done
+  fi
+fi
+
+# Sandbox check: prefer Chromium sandbox when unprivileged user namespaces
+# are available. --no-sandbox is required on distros without userns support
+# (disables Chromium renderer process isolation — see security notes).
+_sandbox_flag="--no-sandbox"
+if [[ -f /proc/sys/kernel/unprivileged_userns_clone ]]; then
+  if [[ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null)" == "1" ]]; then
+    _sandbox_flag=""
+    echo "User namespaces available — Chromium sandbox enabled"
+  fi
+elif [[ -f /proc/sys/user/max_user_namespaces ]]; then
+  _max_ns="$(cat /proc/sys/user/max_user_namespaces 2>/dev/null)"
+  if [[ "$_max_ns" -gt 0 ]] 2>/dev/null; then
+    _sandbox_flag=""
+    echo "User namespaces available — Chromium sandbox enabled"
+  fi
+fi
+
 # Build electron args
 _electron_args=(
   "./${ASAR_FILE}"
-  --no-sandbox
+  ${_sandbox_flag}
   --password-store="$PASSWORD_STORE"
   --enable-features=GlobalShortcutsPortal
   --class=Claude
@@ -233,8 +285,9 @@ if [[ "$_perf" == true ]]; then
   export CLAUDE_COWORK_IPC_TAP=1
   export CLAUDE_COWORK_TRACE_IO=1
   export CLAUDE_COWORK_VERBOSE=1
+  # SECURITY: Bind to localhost only — never expose to network
   _electron_args+=(
-    --inspect=9229
+    --inspect=127.0.0.1:9229
     --remote-debugging-port=9222
   )
   echo ""

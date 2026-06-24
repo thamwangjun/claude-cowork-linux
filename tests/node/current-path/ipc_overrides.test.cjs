@@ -50,12 +50,12 @@ test('matchOverride returns null for non-string channels', () => {
   assert.equal(matchOverride(null, registry), null);
 });
 
-test('ComputerUseTcc_$_getState override returns granted shape', async () => {
+test('ComputerUseTcc_$_getState override returns denied shape', async () => {
   const registry = createOverrideRegistry(() => ({ running: false, exitCode: 0 }));
   const handler = matchOverride('claude.web_$_ComputerUseTcc_$_getState', registry);
   const result = await handler();
-  assert.equal(result.granted, true);
-  assert.equal(result.status, 'granted');
+  assert.equal(result.granted, false);
+  assert.equal(result.status, 'denied');
 });
 
 test('ClaudeCode_$_getStatus override returns ready string', async () => {
@@ -201,19 +201,6 @@ test('override registry covers all known broken handlers', () => {
     'MainWindowTitleBar_$_requestMainMenuPopup',
     'BrowserNavigation_$_requestMainMenuPopup',
     'CoworkSpaces_$_getAllSpaces',
-    // Phase 4: Dispatch/Bridge
-    'LocalAgentModeSessions_$_abandonBridgeEnvironment',
-    'LocalAgentModeSessions_$_deleteBridgeAgentMemory',
-    'LocalAgentModeSessions_$_deleteBridgeSession',
-    'LocalAgentModeSessions_$_getBridgeConsent',
-    'LocalAgentModeSessions_$_getSessionsBridgeEnabled',
-    'LocalAgentModeSessions_$_kickBridgePoll',
-    'LocalAgentModeSessions_$_onBridgePermissionPreflight',
-    'LocalAgentModeSessions_$_resetBridge',
-    'LocalAgentModeSessions_$_resetBridgeSession',
-    'LocalAgentModeSessions_$_respondBridgePermissionPreflight',
-    'LocalAgentModeSessions_$_sessionsBridgeStatus',
-    'LocalAgentModeSessions_$_setSessionsBridgeEnabled',
     // Phase 4: MCP
     'LocalAgentModeSessions_$_mcpCallTool',
     'LocalAgentModeSessions_$_mcpListResources',
@@ -379,58 +366,31 @@ test('override handlers return fresh objects for object results (not shared refe
 });
 
 // ================================================================
-// Phase 4: Dispatch/Bridge handler tests
+// Phase 4: Dispatch/Bridge — handlers intentionally NOT overridden.
+// The asar's LocalAgentModeSessionManager owns these to drive the
+// manual user-acceptance flow. matchOverride() must return falsy for
+// every bridge channel so the asar's handler runs unimpeded.
 // ================================================================
 
-test('getBridgeConsent returns consented shape', async () => {
+test('bridge handlers are not overridden (asar owns them)', async () => {
   const registry = createOverrideRegistry(() => ({ running: false, exitCode: 0 }));
-  const handler = matchOverride('test_$_LocalAgentModeSessions_$_getBridgeConsent', registry);
-  const result = await handler(null);
-  assert.deepEqual(result, { consented: true });
-});
-
-test('getSessionsBridgeEnabled defaults to false, persists after set', async () => {
-  const registry = createOverrideRegistry(() => ({ running: false, exitCode: 0 }));
-  const getHandler = matchOverride('test_$_LocalAgentModeSessions_$_getSessionsBridgeEnabled', registry);
-  const setHandler = matchOverride('test_$_LocalAgentModeSessions_$_setSessionsBridgeEnabled', registry);
-  assert.equal(await getHandler(), false);
-  await setHandler(null, true);
-  assert.equal(await getHandler(), true);
-  await setHandler(null, false);
-  assert.equal(await getHandler(), false);
-});
-
-test('sessionsBridgeStatus reflects enabled state', async () => {
-  const registry = createOverrideRegistry(() => ({ running: false, exitCode: 0 }));
-  const statusHandler = matchOverride('test_$_LocalAgentModeSessions_$_sessionsBridgeStatus', registry);
-  const setHandler = matchOverride('test_$_LocalAgentModeSessions_$_setSessionsBridgeEnabled', registry);
-  const initial = await statusHandler();
-  assert.equal(initial.status, 'disconnected');
-  assert.equal(initial.enabled, false);
-  await setHandler(null, true);
-  const updated = await statusHandler();
-  assert.equal(updated.status, 'connected');
-  assert.equal(updated.enabled, true);
-});
-
-test('bridge no-op handlers return null', async () => {
-  const registry = createOverrideRegistry(() => ({ running: false, exitCode: 0 }));
-  const noOpSuffixes = [
+  const bridgeChannels = [
     'LocalAgentModeSessions_$_abandonBridgeEnvironment',
     'LocalAgentModeSessions_$_deleteBridgeAgentMemory',
     'LocalAgentModeSessions_$_deleteBridgeSession',
+    'LocalAgentModeSessions_$_getBridgeConsent',
+    'LocalAgentModeSessions_$_getSessionsBridgeEnabled',
     'LocalAgentModeSessions_$_kickBridgePoll',
     'LocalAgentModeSessions_$_onBridgePermissionPreflight',
     'LocalAgentModeSessions_$_resetBridge',
     'LocalAgentModeSessions_$_resetBridgeSession',
     'LocalAgentModeSessions_$_respondBridgePermissionPreflight',
+    'LocalAgentModeSessions_$_sessionsBridgeStatus',
     'LocalAgentModeSessions_$_setSessionsBridgeEnabled',
   ];
-  for (const suffix of noOpSuffixes) {
+  for (const suffix of bridgeChannels) {
     const handler = matchOverride('test_$_' + suffix, registry);
-    assert.ok(handler, 'missing handler: ' + suffix);
-    const result = await handler(null);
-    assert.equal(result, null, suffix + ' should return null');
+    assert.ok(!handler, 'bridge channel must not be overridden: ' + suffix);
   }
 });
 
@@ -463,11 +423,11 @@ test('mcpReadResource returns null', async () => {
 // Phase 4: Permissions handler tests
 // ================================================================
 
-test('requestFolderTccAccess returns granted on Linux', async () => {
+test('requestFolderTccAccess returns denied on Linux', async () => {
   const registry = createOverrideRegistry(() => ({ running: false, exitCode: 0 }));
   const handler = matchOverride('test_$_LocalAgentModeSessions_$_requestFolderTccAccess', registry);
   const result = await handler(null, '/some/path');
-  assert.deepEqual(result, { granted: true });
+  assert.deepEqual(result, { granted: false });
 });
 
 test('setChromePermissionMode returns null', async () => {

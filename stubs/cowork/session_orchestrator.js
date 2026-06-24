@@ -325,7 +325,25 @@ function buildBridgeSpawnArgs(args, remoteSessionId, sdkUrl) {
   ];
 
   if (typeof sdkUrl === 'string' && sdkUrl.trim()) {
-    bridgeArgs.push('--sdk-url', sdkUrl);
+
+    try {
+      const parsedSdkUrl = new URL(sdkUrl);
+      const ALLOWED_SDK_HOSTS = ['api.anthropic.com'];
+      const hostAllowed = ALLOWED_SDK_HOSTS.some(h =>
+        parsedSdkUrl.hostname === h || parsedSdkUrl.hostname.endsWith('.' + h)
+      );
+      if (!hostAllowed) {
+        console.warn('[Cowork] Blocked --sdk-url with disallowed host:', parsedSdkUrl.hostname);
+      } else if (parsedSdkUrl.protocol !== 'https:') {
+        console.warn('[Cowork] Blocked non-HTTPS --sdk-url');
+      } else {
+        bridgeArgs.push('--sdk-url', sdkUrl);
+      }
+    } catch (_e) {
+      // Don't log sdkUrl verbatim — user-controlled, may contain
+      // newlines (log injection) or credentials
+      console.warn('[Cowork] Blocked malformed --sdk-url');
+    }
   }
 
   return [...bridgeArgs, ...preservedArgs];
@@ -522,6 +540,20 @@ class SessionOrchestrator {
     ) {
       hostCommand = resolveClaudeBinaryPath();
       trace('Translated command: ' + normalizedCommand + ' -> ' + hostCommand);
+      } else if (
+      normalizedCommand === 'bash' ||
+      commandBasename === 'bash'
+    ) {
+      const bashCandidates = ['/usr/bin/bash', '/bin/bash'];
+      hostCommand = bashCandidates.find((c) => fs.existsSync(c));
+      if (!hostCommand) {
+        trace('bash requested but not found on host');
+        if (typeof onError === 'function') {
+          onError(processId, 'bash not found', '');
+        }
+        return { success: false, error: 'bash not found' };
+      }
+      trace('Translated bash command: ' + normalizedCommand + ' -> ' + hostCommand);
     } else if (allowedPrefixes.some((prefix) => normalizedCommand.startsWith(prefix))) {
       if (fs.existsSync(normalizedCommand)) {
         hostCommand = normalizedCommand;
@@ -531,7 +563,7 @@ class SessionOrchestrator {
         trace('Allowed absolute path missing, resolved: ' + normalizedCommand + ' -> ' + hostCommand);
       }
     } else {
-      trace('SECURITY: Unexpected command blocked: "' + String(command) + '" (type=' + typeof command + ')');
+      trace('Unexpected command blocked: "' + String(command) + '" (type=' + typeof command + ')');
       if (typeof onError === 'function') {
         onError(processId, 'Unexpected command: ' + String(command), '');
       }
@@ -542,7 +574,7 @@ class SessionOrchestrator {
     const commandIsAllowed = hostCommand === 'claude' ||
       allowedPrefixes.some((prefix) => hostCommand.startsWith(prefix));
     if (!commandIsAllowed) {
-      trace('SECURITY: Command outside allowed directories: ' + hostCommand);
+      trace('Command outside allowed directories: ' + hostCommand);
       if (typeof onError === 'function') {
         onError(processId, 'Invalid binary path', '');
       }
@@ -1830,6 +1862,8 @@ module.exports = {
   symlinkGlobalConfig,
   // Bridge credential helpers
   readRemoteSessionIdFromBridgeState,
+  // Bridge spawn args (exported for testing)
+  buildBridgeSpawnArgs,
   // Phase 1: Message type filtering
   LIVE_EVENT_IGNORED_TYPES,
   LIVE_EVENT_METADATA_TYPES,
