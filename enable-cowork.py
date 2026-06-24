@@ -56,6 +56,13 @@ def find_function_bounds(content, start):
 PATCH_MARKER = '/*cowork-patched*/'
 
 
+# Sentinel returned by patch_file() to signal an idempotent re-run where the
+# patch marker is already present. The caller maps this to exit code 2 so an
+# installer can distinguish "already applied" (safe) from "pattern not found"
+# (real failure — refuse to seal the bundle). See install-macos.sh CR-02.
+ALREADY_APPLIED = 'already-applied'
+
+
 def patch_file(filepath):
     with open(filepath, 'r') as f:
         content = f.read()
@@ -63,7 +70,7 @@ def patch_file(filepath):
     # Check if already patched via marker
     if PATCH_MARKER in content:
         print(f"Already patched: {filepath}")
-        return True
+        return ALREADY_APPLIED
 
     # Try known exact patterns first
     func_name = None
@@ -134,7 +141,14 @@ if __name__ == "__main__":
         print(__doc__)
         sys.exit(1)
 
-    success = patch_file(sys.argv[1])
-    if success:
+    result = patch_file(sys.argv[1])
+    if result == ALREADY_APPLIED:
+        # Idempotent re-run: marker present, nothing to do. The host-platform
+        # patch is also idempotent (returns True when no throw is found).
         patch_host_platform(sys.argv[1])
-    sys.exit(0 if success else 1)
+        sys.exit(2)
+    if result:
+        patch_host_platform(sys.argv[1])
+        sys.exit(0)
+    # Pattern not found — the minified gate function name likely drifted.
+    sys.exit(1)

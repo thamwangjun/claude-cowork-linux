@@ -270,7 +270,16 @@ apply_patches() {
         if python3 "$patch_script" "$index_js"; then
             log_success "  cowork gate patched"
         else
-            log_warn "  enable-cowork.py returned non-zero (may already be applied) — continuing"
+            rc=$?
+            # exit 2 = already applied (idempotent re-run, OK); anything else =
+            # gate pattern missing (minified fn name drifted). Sealing a bundle
+            # whose Cowork gate was never flipped ships a signed app where Cowork
+            # silently does not work — refuse rather than warn-and-continue (CR-02).
+            if [[ $rc -eq 2 ]]; then
+                log_info "  cowork gate already applied — continuing"
+            else
+                die "enable-cowork.py failed to match the gate function (rc=$rc). The minified function name likely drifted on a Claude Desktop update — re-verify the regex in enable-cowork.py before sealing a bundle."
+            fi
         fi
     else
         log_warn "  enable-cowork.py or index.js not found — skipping cowork gate patch"
