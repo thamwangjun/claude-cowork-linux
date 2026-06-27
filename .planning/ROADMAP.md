@@ -14,7 +14,7 @@ Port the existing Linux Cowork layer to macOS native by adapting the JS-stub-rep
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Install & Foundation** - App launches on macOS with Electron fuses disabled, asar patched, paths correct, and no Linux-specific crashes (completed 2026-06-24)
-- [x] **Phase 2: First Message** - Cowork session sends a message and receives a CLI response on macOS (completed 2026-06-24)
+- [ ] **Phase 2: First Message** - Cowork session sends a message and receives a CLI response on macOS (in progress — gap closure)
 - [ ] **Phase 3: Parity** - macOS behaviors match Linux parity — sessions persist across restarts, native file reveal, real system theme, global config symlinks
 
 ## Phase Details
@@ -61,11 +61,16 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. `CLAUDE_CODE_OAUTH_TOKEN` presence in macOS `vm.spawn()` env vars is empirically confirmed and documented in `CLAUDE.md`
   5. `open` is used (not `xdg-open`) when the app needs to open a URL on macOS
 
-**Plans**: 1 plan
+**Plans**: 3 plans
 
 **Wave 1**
 
   - [x] 02-01-PLAN.md — Wave 0 tests + three stub changes (binary candidates, URL opener, NO_MITM_PROXY) + live first-message empirical gate
+
+**Wave 2** *(gap closure, blocked on Wave 1 completion)*
+
+  - [ ] 02-02-PLAN.md — Bridge-patch log visibility: _bridgeTrace helper + activeSessions guard
+  - [ ] 02-03-PLAN.md — vm.spawn() Promise fix: return awaitable + fix parameter mismatch (cwd/oneShot)
 
 ### Phase 3: Parity
 
@@ -90,5 +95,5 @@ Phases execute in numeric order: 1 → 2 → 3
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Install & Foundation | 4/4 | Complete   | 2026-06-24 |
-| 2. First Message | 1/1 | Complete   | 2026-06-24 |
+| 2. First Message | 1/3 | In progress (gap closure) | - |
 | 3. Parity | 0/TBD | Not started | - |
