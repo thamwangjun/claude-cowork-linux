@@ -139,6 +139,20 @@ process.on('uncaughtException', (err, origin) => {
   }
 });
 
+// File-writing trace for bridge-patch events — survives open -a stdout discard
+function _bridgeTrace(msg) {
+  try {
+    const _logDir = process.env.CLAUDE_LOG_DIR
+      || path.join(os.homedir(), '.local', 'state', 'claude-cowork', 'logs');
+    const _logPath = path.join(_logDir, 'claude-swift-trace.log');
+    fs.appendFileSync(
+      _logPath,
+      '[' + new Date().toISOString() + '] [bridge-patch] ' + msg + '\n',
+      { mode: 0o600 }
+    );
+  } catch (_) {}
+}
+
 console.log('[Frame Fix] Wrapper v2.5 loaded');
 console.log('[Frame Fix] EPIPE suppression enabled');
 if (process.env.CLAUDE_DEVTOOLS === '1') console.log('[Frame Fix] DevTools mode enabled');
@@ -160,7 +174,7 @@ if (process.env.CLAUDE_DEVTOOLS === '1') console.log('[Frame Fix] DevTools mode 
   let patched = false;
 
   EventEmitter.prototype.on = function patchedOn(event) {
-    if (!patched && event === 'remote_session_start' && typeof this.forwardEvent === 'function') {
+    if (!patched && event === 'remote_session_start' && typeof this.forwardEvent === 'function' && this.activeSessions instanceof Map) {
       patched = true;
       const originalForwardEvent = this.forwardEvent.bind(this);
       const bridge = this;
@@ -171,11 +185,7 @@ if (process.env.CLAUDE_DEVTOOLS === '1') console.log('[Frame Fix] DevTools mode 
         const session = bridge.activeSessions && bridge.activeSessions.get(e.sessionId);
         const msg = e.message;
         const msgType = msg && msg.type;
-        console.log('[bridge-patch] forwardEvent called: type=' + e.type
-          + ' msgType=' + msgType
-          + ' sessionId=' + e.sessionId
-          + ' hasSession=' + !!session
-          + ' hasTransport=' + !!(session && session.transport));
+        _bridgeTrace('forwardEvent called: type=' + e.type + ' msgType=' + msgType + ' sessionId=' + e.sessionId + ' hasSession=' + !!session + ' hasTransport=' + !!(session && session.transport));
         if (!session || e.type !== 'message' || !e.message) {
           return originalForwardEvent(e);
         }
@@ -187,7 +197,7 @@ if (process.env.CLAUDE_DEVTOOLS === '1') console.log('[Frame Fix] DevTools mode 
 
         // For result/stream_event: POST via the bridge transport directly
         if (!session.transport) {
-          console.warn('[bridge-patch] No transport for session ' + e.sessionId + ', dropping ' + msgType);
+          _bridgeTrace('No transport for session ' + e.sessionId + ', dropping ' + msgType);
           return;
         }
 
@@ -203,20 +213,19 @@ if (process.env.CLAUDE_DEVTOOLS === '1') console.log('[Frame Fix] DevTools mode 
           try {
             if (!session.transport) return;
             if (session.transport.closed) {
-              console.warn('[bridge-patch] transport closed for ' + e.sessionId);
+              _bridgeTrace('transport closed for ' + e.sessionId);
               return;
             }
             await session.transport.write(eventPayload);
-            console.log('[bridge-patch] write OK: ' + msgType + ' session=' + e.sessionId);
+            _bridgeTrace('write OK: ' + msgType + ' session=' + e.sessionId);
           } catch (err) {
-            console.warn('[bridge-patch] Failed to write ' + msgType + ' for session '
-              + e.sessionId + ': ' + (err && err.message));
+            _bridgeTrace('Failed to write ' + msgType + ' for session ' + e.sessionId + ': ' + (err && err.message));
           }
         });
         await session.writeQueue;
       };
 
-      console.log('[bridge-patch] forwardEvent patched on sessions-bridge instance');
+      _bridgeTrace('forwardEvent patched on sessions-bridge instance');
       // Restore original .on to avoid overhead on all future subscriptions
       EventEmitter.prototype.on = origOn;
     }
