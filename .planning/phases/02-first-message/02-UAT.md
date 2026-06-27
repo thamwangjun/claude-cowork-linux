@@ -1,5 +1,5 @@
 ---
-status: complete
+status: diagnosed
 phase: 02-first-message
 source: 02-01-SUMMARY.md
 started: 2026-06-27T00:00:00Z
@@ -53,13 +53,32 @@ blocked: 0
   reason: "User reported: bridge-patch log is unobservable — output goes to stdout which is discarded when launched via open -a; trace log is empty"
   severity: minor
   test: 2
-  artifacts: []
-  missing: []
+  root_cause: "patchBridgeForwardEvent() uses console.log only — no fs.appendFileSync to trace log. Both launch-macos.sh modes (open -a and --electron) detach Electron stdout. Secondary risk: prototype restore fires on first emitter matching 'remote_session_start' + forwardEvent, which could be an unrelated emitter before the real bridge instance is created."
+  artifacts:
+    - path: "stubs/frame-fix/frame-fix-wrapper.js"
+      issue: "patchBridgeForwardEvent() uses console.log; no shared trace logger; prototype restore may fire prematurely"
+    - path: "launch-macos.sh"
+      issue: "both launch modes detach Electron stdout from terminal"
+  missing:
+    - "Replace console.log('[bridge-patch]...') calls with fs.appendFileSync to trace log path"
+    - "Add structural identity guard (this.activeSessions instanceof Map) to prevent false-positive patch on wrong emitter"
+  debug_session: ".planning/debug/bridge-patch-invisible.md"
 
 - truth: "Tool invocations (e.g. bash) succeed when used in a Cowork session"
   status: failed
   reason: "User reported: asking 'what is your pwd' causes bash script tool invocation to fail; also noted in earlier UATs"
   severity: major
   test: 3
-  artifacts: []
-  missing: []
+  root_cause: "permission_request IPC channel is unidentified and unwired. tool_preflight_policy.js is a pure-predicate module with no IPC wiring (stated in its own header). The CLI spawns without --dangerously-skip-permissions so it issues permission_request for bash tool use. The asar's permission dialog must render and user must click Allow — unknown if dialog renders on macOS or if webapp-side event handling for permission_request is broken."
+  artifacts:
+    - path: "stubs/cowork/tool_preflight_policy.js"
+      issue: "pure-predicate only — not wired into any IPC handler; bash excluded from READ_SET auto-approve allowlist"
+    - path: "stubs/frame-fix/frame-fix-wrapper.js"
+      issue: "no handler registered for permission-preflight IPC channel (channel identity never captured)"
+    - path: "stubs/cowork/ipc_overrides.js"
+      issue: "LocalAgentModeSessions permission flow intentionally left to asar — assumes webapp permission dialog renders"
+  missing:
+    - "Run CLAUDE_COWORK_IPC_TAP=1 ./launch-macos.sh and grep IPC tap for permission channel name"
+    - "Confirm whether permission dialog appears in Cowork UI when bash tool is invoked"
+    - "Wire tool_preflight_policy.js to IPC handler once channel is identified"
+  debug_session: ".planning/debug/bash-tool-fails.md"
